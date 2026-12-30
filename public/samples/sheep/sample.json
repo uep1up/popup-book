@@ -1,0 +1,75 @@
+{
+ "id": "sheep",
+ "title": "ひつじの はつひので",
+ "coverColor": "#9c3527",
+ "light": "morning",
+ "w": 1500,
+ "h": 1125,
+ "layers": [
+  {
+   "name": "門松と 雪うさぎ",
+   "src": "layer1.webp",
+   "foot": 1125,
+   "lamps": []
+  },
+  {
+   "name": "ひつじ",
+   "src": "layer2.webp",
+   "foot": 990,
+   "lamps": [
+    {
+     "x": 675,
+     "y": 810,
+     "power": 0.55
+    },
+    {
+     "x": 825,
+     "y": 810,
+     "power": 0.55
+    }
+   ]
+  },
+  {
+   "name": "鳥居と 松",
+   "src": "layer3.webp",
+   "foot": 855,
+   "lamps": [
+    {
+     "x": 1105,
+     "y": 770,
+     "power": 0.9
+    },
+    {
+     "x": 500,
+     "y": 755,
+     "power": 0.45
+    }
+   ]
+  },
+  {
+   "name": "富士山",
+   "src": "layer4.webp",
+   "foot": 735,
+   "lamps": []
+  },
+  {
+   "name": "初日の出",
+   "src": "layer5.webp",
+   "foot": 685,
+   "lamps": [
+    {
+     "x": 680,
+     "y": 235,
+     "color": "#ff9a5c",
+     "power": 1.5
+    },
+    {
+     "x": 820,
+     "y": 235,
+     "color": "#ff9a5c",
+     "power": 1.5
+    }
+   ]
+  }
+ ]
+}

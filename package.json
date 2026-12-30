@@ -1,0 +1,36 @@
+{
+  "name": "popup-book",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "本物のポップアップ折り紙機構で動く3D飛び出す絵本（Three.js / Blender Cycles 共通エンジン）",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run && python3 -m unittest discover -s blender",
+    "test:ts": "vitest run",
+    "test:py": "python3 -m unittest discover -s blender",
+    "scene": "node tools/export-scene.mjs",
+    "samples": "node tools/export-samples.mjs",
+    "book": "node tools/make-book.mjs",
+    "movie": "node tools/movie.mjs",
+    "compare": "node tools/compare.mjs"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.4.0",
+    "fflate": "^0.8.4",
+    "mediabunny": "^1.66.8",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "ajv": "^8.21.0",
+    "puppeteer-core": "^26.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

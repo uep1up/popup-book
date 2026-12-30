@@ -1,0 +1,754 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "popup-scene.schema.json",
+  "title": "PopUpScene",
+  "description": "Web（Three.js）と Blender（Cycles）が共有する飛び出す絵本の定義。長さは mm、角度は度。正本の型は src/core/types.ts",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "popup-scene"
+    },
+    "version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "unit": {
+      "const": "mm"
+    },
+    "book": {
+      "$ref": "#/$defs/book"
+    },
+    "textures": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/texture"
+      }
+    },
+    "spreads": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/spread"
+      }
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "id",
+    "title",
+    "unit",
+    "book",
+    "textures",
+    "spreads"
+  ],
+  "$defs": {
+    "v2": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number"
+        }
+      ],
+      "items": false,
+      "minItems": 2
+    },
+    "polygon": {
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "$ref": "#/$defs/v2"
+      },
+      "description": "パネル局所座標の多角形。外形は反時計回り"
+    },
+    "foldRef": {
+      "type": "string",
+      "pattern": "^(gutter|[\\w-]+\\.[\\w-]+)$",
+      "description": "'gutter'（本ののど）または '<機構id>.<谷折り名>'。機構を重ねるときに使う"
+    },
+    "light": {
+      "enum": [
+        "morning",
+        "sunset",
+        "night"
+      ]
+    },
+    "book": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pageWidth": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "のどから小口まで"
+        },
+        "pageHeight": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "背表紙に沿った長さ"
+        },
+        "paperThickness": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "boardThickness": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "overhang": {
+          "type": "number",
+          "minimum": 0,
+          "description": "表紙がページより張り出す量"
+        },
+        "gapDeg": {
+          "type": "number",
+          "minimum": 0,
+          "description": "閉じた見開き1つが占めるくさび角（畳んだ紙の厚みぶん）"
+        },
+        "leafDeg": {
+          "type": "number",
+          "minimum": 0,
+          "description": "本文の台紙1枚のくさび角"
+        },
+        "coverColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "coverFront": {
+          "type": "string"
+        },
+        "coverBack": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pageWidth",
+        "pageHeight",
+        "paperThickness",
+        "boardThickness",
+        "overhang",
+        "gapDeg",
+        "leafDeg",
+        "coverColor"
+      ]
+    },
+    "texture": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "src": {
+          "type": "string",
+          "description": "scene.json からの相対パス、または data URI"
+        },
+        "rect": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "items": false,
+          "minItems": 4,
+          "description": "画像が覆うパネル局所座標の範囲 [x0, y0, x1, y1]（y 上向き）"
+        }
+      },
+      "required": [
+        "src",
+        "rect"
+      ]
+    },
+    "spread": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "ground": {
+          "type": "string",
+          "description": "見開きの地面の絵（textures のキー）"
+        },
+        "mechanisms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/mechanism"
+          },
+          "description": "支える側を先に並べる"
+        },
+        "bulbs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/bulb"
+          }
+        },
+        "train": {
+          "$ref": "#/$defs/train"
+        },
+        "confetti": {
+          "$ref": "#/$defs/confetti"
+        },
+        "gapDeg": {
+          "type": "number",
+          "minimum": 0,
+          "description": "この見開きだけの、くさび角"
+        },
+        "light": {
+          "$ref": "#/$defs/light"
+        },
+        "lightPulled": {
+          "$ref": "#/$defs/light",
+          "description": "タブを引き切ったときの照明"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "ground",
+        "mechanisms"
+      ]
+    },
+    "mechanism": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/parallel"
+        },
+        {
+          "$ref": "#/$defs/platform"
+        },
+        {
+          "$ref": "#/$defs/vfold"
+        },
+        {
+          "$ref": "#/$defs/pullflip"
+        },
+        {
+          "$ref": "#/$defs/strut"
+        }
+      ]
+    },
+    "parallel": {
+      "description": "平行折り（4節リンク）。平らに畳める条件は a + c = b + d",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "parallel"
+        },
+        "id": {
+          "type": "string"
+        },
+        "on": {
+          "$ref": "#/$defs/foldRef"
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part"
+          }
+        },
+        "y": {
+          "type": "number",
+          "description": "折り線方向の中心"
+        },
+        "depth": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "a": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "谷折りから左の糊しろまで"
+        },
+        "b": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "谷折りから右の糊しろまで"
+        },
+        "c": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "左の面の丈"
+        },
+        "d": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "右の面の丈"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "on",
+        "parts",
+        "y",
+        "depth",
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    "platform": {
+      "description": "箱型の平行折り。はみ出さない条件は max(dA, dB) + h ≤ pageWidth",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "platform"
+        },
+        "id": {
+          "type": "string"
+        },
+        "on": {
+          "$ref": "#/$defs/foldRef"
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part"
+          }
+        },
+        "y": {
+          "type": "number"
+        },
+        "depth": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "dA": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "左の壁の位置 = 天板の左半分"
+        },
+        "dB": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "右の壁の位置 = 天板の右半分"
+        },
+        "h": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "壁の高さ"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "on",
+        "parts",
+        "y",
+        "depth",
+        "dA",
+        "dB",
+        "h"
+      ]
+    },
+    "vfold": {
+      "description": "V折り。折り目は2つの円錐の交線",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "vfold"
+        },
+        "id": {
+          "type": "string"
+        },
+        "on": {
+          "$ref": "#/$defs/foldRef"
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part"
+          }
+        },
+        "y": {
+          "type": "number",
+          "description": "折り目の足もと"
+        },
+        "alpha": {
+          "oneOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 180
+            },
+            {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "exclusiveMaximum": 180
+                },
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "exclusiveMaximum": 180
+                }
+              ],
+              "items": false,
+              "minItems": 2
+            }
+          ],
+          "description": "糊しろの線が、のどとなす角。[左, 右] または共通"
+        },
+        "beta": {
+          "oneOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 180
+            },
+            {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "exclusiveMaximum": 180
+                },
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "exclusiveMaximum": 180
+                }
+              ],
+              "items": false,
+              "minItems": 2
+            }
+          ],
+          "description": "糊しろの線と折り目がなす角。[左, 右] または共通"
+        },
+        "dir": {
+          "enum": [
+            1,
+            -1
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "on",
+        "parts",
+        "y",
+        "alpha",
+        "beta",
+        "dir"
+      ]
+    },
+    "pullflip": {
+      "description": "引っ張りタブで裏返るパネル。はみ出さない条件は q + r ≤ pageWidth",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "pullflip"
+        },
+        "id": {
+          "type": "string"
+        },
+        "on": {
+          "$ref": "#/$defs/foldRef"
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part"
+          }
+        },
+        "q": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "蝶番の、のどからの距離"
+        },
+        "r": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "蝶番からひもの付け根まで"
+        },
+        "strapY": {
+          "type": "number"
+        },
+        "strapWidth": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "gapDeg": {
+          "type": "number",
+          "minimum": 0,
+          "description": "畳まれた側の紙束が占めるくさび角"
+        },
+        "strapFront": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "on",
+        "parts",
+        "q",
+        "r",
+        "strapY",
+        "strapWidth",
+        "gapDeg"
+      ]
+    },
+    "strut": {
+      "description": "平行な2枚のV折りをつなぐ支え。面は常にページと平行",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "strut"
+        },
+        "id": {
+          "type": "string"
+        },
+        "on": {
+          "$ref": "#/$defs/foldRef"
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/part"
+          }
+        },
+        "front": {
+          "type": "string",
+          "description": "手前のV折りの id"
+        },
+        "back": {
+          "type": "string",
+          "description": "奥のV折りの id"
+        },
+        "h": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "折り目に沿った高さ"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "on",
+        "parts",
+        "front",
+        "back",
+        "h"
+      ]
+    },
+    "part": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "panel": {
+          "type": "string",
+          "description": "乗っているパネル名（機構内の名前）"
+        },
+        "outline": {
+          "$ref": "#/$defs/polygon"
+        },
+        "holes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/polygon"
+          }
+        },
+        "front": {
+          "type": "string",
+          "description": "おもて面の絵（textures のキー）"
+        },
+        "back": {
+          "type": "string",
+          "description": "裏面の絵。裏から見た座標（x を反転）で貼る"
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "description": "印刷のない紙の色"
+        },
+        "lift": {
+          "type": "number",
+          "description": "法線方向の浮かせ量（重ね貼り）"
+        },
+        "thickness": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "translucency": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "光の透けやすさ（既定 1 = 画用紙）"
+        },
+        "role": {
+          "enum": [
+            "art",
+            "tab",
+            "support",
+            "pull"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "panel",
+        "outline"
+      ]
+    },
+    "bulb": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "panel": {
+          "type": "string",
+          "description": "取り付け先 '<機構id>.<パネル名>'"
+        },
+        "pos": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "items": false,
+          "minItems": 3,
+          "description": "全開での球の位置。|z| が腕の長さになり、閉じると紙に沿って倒れる"
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "power": {
+          "type": "number",
+          "minimum": 0,
+          "description": "相対光量（1 = 豆電球1個）"
+        }
+      },
+      "required": [
+        "id",
+        "panel",
+        "pos",
+        "color",
+        "power"
+      ]
+    },
+    "train": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "on": {
+          "type": "string",
+          "description": "レールになるV折りの id"
+        },
+        "y": {
+          "type": "number"
+        },
+        "from": {
+          "type": "number"
+        },
+        "to": {
+          "type": "number"
+        },
+        "cars": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "base": {
+                "type": "number"
+              },
+              "gap": {
+                "type": "number"
+              },
+              "part": {
+                "$ref": "#/$defs/part"
+              }
+            },
+            "required": [
+              "base",
+              "gap",
+              "part"
+            ]
+          }
+        }
+      },
+      "required": [
+        "on",
+        "y",
+        "from",
+        "to",
+        "cars"
+      ]
+    },
+    "confetti": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "colors": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          }
+        },
+        "size": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "seed": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count",
+        "colors",
+        "size",
+        "seed"
+      ]
+    }
+  }
+}

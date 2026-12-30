@@ -1,0 +1,73 @@
+{
+ "id": "whale",
+ "title": "くじらと ちいさな ふね",
+ "coverColor": "#2b6b7f",
+ "light": "morning",
+ "w": 1500,
+ "h": 1125,
+ "layers": [
+  {
+   "name": "手前の 大波",
+   "src": "layer1.webp",
+   "foot": 1125,
+   "lamps": []
+  },
+  {
+   "name": "ふねと イルカ",
+   "src": "layer2.webp",
+   "foot": 995,
+   "lamps": [
+    {
+     "x": 460,
+     "y": 795,
+     "power": 0.7
+    }
+   ]
+  },
+  {
+   "name": "くじら",
+   "src": "layer3.webp",
+   "foot": 875,
+   "lamps": [
+    {
+     "x": 780,
+     "y": 565,
+     "color": "#bfe6ff",
+     "power": 0.8
+    },
+    {
+     "x": 600,
+     "y": 705,
+     "color": "#bfe6ff",
+     "power": 0.6
+    }
+   ]
+  },
+  {
+   "name": "灯台の 島",
+   "src": "layer4.webp",
+   "foot": 765,
+   "lamps": [
+    {
+     "x": 290,
+     "y": 445,
+     "color": "#ffd98a",
+     "power": 1.2
+    }
+   ]
+  },
+  {
+   "name": "入道雲の 空",
+   "src": "layer5.webp",
+   "foot": 695,
+   "lamps": [
+    {
+     "x": 1270,
+     "y": 175,
+     "color": "#ffdf9a",
+     "power": 1
+    }
+   ]
+  }
+ ]
+}

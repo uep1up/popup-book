@@ -1,0 +1,89 @@
+{
+ "id": "fox",
+ "title": "キツネの あかり",
+ "coverColor": "#27385f",
+ "light": "night",
+ "w": 1500,
+ "h": 1125,
+ "layers": [
+  {
+   "name": "きのこの しげみ",
+   "src": "layer1.webp",
+   "foot": 1125,
+   "lamps": [
+    {
+     "x": 235,
+     "y": 975,
+     "color": "#ffb488",
+     "power": 0.8
+    },
+    {
+     "x": 1255,
+     "y": 1000,
+     "color": "#9fe6ff",
+     "power": 0.8
+    }
+   ]
+  },
+  {
+   "name": "キツネと ランプ",
+   "src": "layer2.webp",
+   "foot": 995,
+   "lamps": [
+    {
+     "x": 1040,
+     "y": 865,
+     "power": 1.3
+    },
+    {
+     "x": 680,
+     "y": 825,
+     "power": 0.4
+    }
+   ]
+  },
+  {
+   "name": "森の 大木",
+   "src": "layer3.webp",
+   "foot": 875,
+   "lamps": [
+    {
+     "x": 165,
+     "y": 590,
+     "power": 0.9
+    }
+   ]
+  },
+  {
+   "name": "小屋と 森の影",
+   "src": "layer4.webp",
+   "foot": 775,
+   "lamps": [
+    {
+     "x": 550,
+     "y": 670,
+     "power": 1
+    }
+   ]
+  },
+  {
+   "name": "満月の 夜空",
+   "src": "layer5.webp",
+   "foot": 695,
+   "lamps": [
+    {
+     "x": 930,
+     "y": 195,
+     "color": "#ffe2a0",
+     "power": 1.5
+    },
+    {
+     "x": 1040,
+     "y": 275,
+     "color": "#ffe2a0",
+     "power": 1
+    }
+   ]
+  }
+ ]
+}
