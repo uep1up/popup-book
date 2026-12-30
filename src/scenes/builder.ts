@@ -43,7 +43,7 @@ export class SceneBuilder {
 
   addCanvas(id: string, canvas: HTMLCanvasElement, rect: Rect): string {
     this.canvases.set(id, canvas);
-    this.scene.textures[id] = { src: `textures/${id}.jpg`, rect: rect.map(r3) as Rect };
+    this.scene.textures[id] = { src: `textures/${id}.webp`, rect: rect.map(r3) as Rect };
     return id;
   }
 

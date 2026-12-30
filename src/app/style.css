@@ -103,5 +103,8 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
 .hint { position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); padding: 7px 16px; border-radius: 999px; background: #3b3832d9; color: #fbf7ee; font: 700 13px/1.5 var(--round); pointer-events: none !important; transition: opacity .5s; white-space: nowrap; }
 .hint.off { opacity: 0; }
 .error { position: fixed; inset: 0; display: grid; place-content: center; padding: 40px; text-align: center; background: var(--paper); }
+#boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; font: 700 14px/1.5 var(--round); color: var(--ink); pointer-events: none; }
+#boot .spin { width: 16px; height: 16px; border: 2px solid color-mix(in srgb, var(--green) 24%, transparent); border-top-color: var(--green); border-radius: 50%; animation: boot-spin .8s linear infinite; }
+@keyframes boot-spin { to { transform: rotate(360deg); } }
 @media (max-width: 720px) { .top { flex-wrap: wrap; } .inspector { width: auto; left: 16px; } .maker { width: auto; right: 16px; max-height: 38vh; } .drop { padding: 9px 10px; } .hint { bottom: 210px; } kbd { display: none; } }
 @media (prefers-reduced-motion: reduce) { #ui, .hint { transition: none; } }

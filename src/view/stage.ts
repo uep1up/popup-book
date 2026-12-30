@@ -169,7 +169,7 @@ export class Stage {
       return t;
     };
     const [diff, nor, rough, hdr] = await Promise.all([
-      tex('desk_diff.jpg', true), tex('desk_nor.jpg', false), tex('desk_rough.jpg', false),
+      tex('desk_diff.webp', true), tex('desk_nor.webp', false), tex('desk_rough.webp', false),
       new HDRLoader().loadAsync(base + 'room.hdr'),
     ]);
     const m = this.desk.material;

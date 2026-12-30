@@ -264,15 +264,78 @@ export async function texturesFromCanvases(canvases: Map<string, HTMLCanvasEleme
   }
   return out;
 }
-export async function texturesFromScene(scene: PopUpScene, baseUrl: string, aniso = 8): Promise<Map<string, THREE.Texture>> {
-  const tl = new THREE.TextureLoader(), same = new Map<string, Promise<THREE.Texture>>();
-  const load = (src: string): Promise<THREE.Texture> => {
-    const p = same.get(src) ?? tl.loadAsync(src.startsWith('data:') ? src : baseUrl + src).then((t) => prep(t, aniso));
-    same.set(src, p);
-    return p;
+export interface TextureLoadOptions {
+  /** 最初に揃うまで待つテクスチャ ID。指定すると、それ以外は裏で段階的に読み込む */
+  eager?: Iterable<string>;
+  /** 裏で読み込む順番（見開きごとの配列）。手前の見開きを優先する */
+  batches?: readonly (readonly string[])[];
+  /** 裏読みしたテクスチャが届いたときの通知 */
+  onUpdate?: () => void;
+}
+
+const decodeImg = async (url: string): Promise<HTMLImageElement> => {
+  const im = new Image();
+  im.crossOrigin = 'anonymous';
+  im.src = url;
+  await im.decode();
+  return im;
+};
+
+export async function texturesFromScene(scene: PopUpScene, baseUrl: string, aniso = 8, opt?: TextureLoadOptions): Promise<Map<string, THREE.Texture>> {
+  const resolveUrl = (src: string): string => (src.startsWith('data:') ? src : baseUrl + src);
+  if (!opt?.eager) {
+    const tl = new THREE.TextureLoader(), same = new Map<string, Promise<THREE.Texture>>();
+    const load = (src: string): Promise<THREE.Texture> => {
+      const p = same.get(src) ?? tl.loadAsync(resolveUrl(src)).then((t) => prep(t, aniso));
+      same.set(src, p);
+      return p;
+    };
+    const entries = await Promise.all(Object.entries(scene.textures).map(async ([id, t]) => [id, await load(t.src)] as const));
+    return new Map(entries);
+  }
+
+  const eagerIds = new Set(opt.eager);
+  const bySrc = new Map<string, THREE.Texture>();
+  const map = new Map<string, THREE.Texture>();
+  const eagerSrc = new Set<string>();
+  for (const [id, spec] of Object.entries(scene.textures)) {
+    let t = bySrc.get(spec.src);
+    if (!t) {
+      // image を未設定のまま作ると、届くまでは Three.js が 1x1 白ダミーを使い、届いた実サイズで初めて GPU 領域を確保する
+      t = prep(new THREE.Texture(), aniso);
+      bySrc.set(spec.src, t);
+    }
+    map.set(id, t);
+    if (eagerIds.has(id)) eagerSrc.add(spec.src);
+  }
+  const done = new Set<string>();
+  const fill = async (src: string): Promise<void> => {
+    if (done.has(src)) return;
+    done.add(src);
+    const t = bySrc.get(src);
+    if (!t) return;
+    const im = await decodeImg(resolveUrl(src));
+    t.image = im;
+    t.needsUpdate = true;
   };
-  const entries = await Promise.all(Object.entries(scene.textures).map(async ([id, t]) => [id, await load(t.src)] as const));
-  return new Map(entries);
+  await Promise.all([...eagerSrc].map((src) => fill(src)));
+
+  // 残りは見開き順のバッチで裏読み込みし、1見開き揃うごとに画面を更新する
+  const batches = opt.batches ?? [];
+  void (async () => {
+    try {
+      for (const ids of batches) {
+        const srcs = [...new Set(ids.map((id) => scene.textures[id]?.src).filter((s): s is string => !!s && !done.has(s)))];
+        if (!srcs.length) continue;
+        await Promise.all(srcs.map((s) => fill(s).then(() => opt.onUpdate?.())));
+      }
+      const rest = [...bySrc.keys()].filter((s) => !done.has(s));
+      if (rest.length) await Promise.all(rest.map((s) => fill(s).then(() => opt.onUpdate?.())));
+    } catch (e) {
+      console.error('テクスチャの裏読み込みに失敗しました:', e);
+    }
+  })();
+  return map;
 }
 const prep = (t: THREE.Texture, aniso: number): THREE.Texture => {
   t.colorSpace = THREE.SRGBColorSpace;

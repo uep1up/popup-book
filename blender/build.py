@@ -22,7 +22,7 @@ sys.path.insert(0, str(HERE))
 import kinematics as K  # noqa: E402
 
 ROOT = HERE.parent
-ASSETS = ROOT / 'public/assets/polyhaven'
+ASSETS = ROOT / 'blender/assets/polyhaven'
 MM = 0.001
 HINGE = 5.0  # 表紙板がのどから離れて始まる位置（src/view/bookBody.ts と同じ）
 PAPER = '#f6f2e9'

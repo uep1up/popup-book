@@ -18,13 +18,25 @@ const ui = document.querySelector<HTMLElement>('#ui')!;
 const params = new URLSearchParams(location.search);
 
 /** 書き出し済みの scene.json を読む。?source=code のときだけ、コードから描き起こす */
-async function loadStorybook(): Promise<{ view: BookView; built: (BuiltScene & { warnings: string[] }) | null }> {
+async function loadStorybook(progressive: boolean, onUpdate: () => void): Promise<{ view: BookView; built: (BuiltScene & { warnings: string[] }) | null }> {
   if (params.get('source') !== 'code') {
     const base = './scenes/storybook/';
     const r = await fetch(`${base}scene.json`);
     if (!r.ok) throw new Error('絵本のデータ（public/scenes/storybook）がありません。npm run scene で書き出してください');
     const scene = (await r.json()) as PopUpScene;
-    return { view: new BookView(scene, await texturesFromScene(scene, base)), built: null };
+    const texOpt = progressive ? {
+      eager: [scene.book.coverFront, scene.book.coverBack].filter((x): x is string => !!x),
+      batches: scene.spreads.map((s) => [
+        s.ground,
+        ...s.mechanisms.flatMap((m) => [
+          ...(m.type === 'pullflip' && m.strapFront ? [m.strapFront] : []),
+          ...m.parts.flatMap((p) => [p.front, p.back]),
+        ]),
+        ...(s.train?.cars.flatMap((c) => [c.part.front, c.part.back]) ?? []),
+      ].filter((x): x is string => !!x)),
+      onUpdate,
+    } : undefined;
+    return { view: new BookView(scene, await texturesFromScene(scene, base, 8, texOpt)), built: null };
   }
   const built = (await import('../scenes/index.ts')).buildStorybook();
   return { view: new BookView(built.scene, await texturesFromCanvases(built.canvases)), built };
@@ -32,7 +44,12 @@ async function loadStorybook(): Promise<{ view: BookView; built: (BuiltScene & {
 
 async function start(): Promise<void> {
   const vp = new Viewport(canvas);
-  const [{ view, built }] = await Promise.all([loadStorybook(), vp.stage.ready]);
+  const devMode = params.has('dev');
+  let dirty = true, held = false;
+  const [{ view, built }] = await Promise.all([
+    loadStorybook(!devMode, () => { dirty = true; vp.pipe.reset(); }),
+    vp.stage.ready,
+  ]);
   const overlay = new MechanismOverlay();
   const rig = new CameraRig(), inspector = new Inspector();
   inspector.root.classList.add('sheet');
@@ -50,9 +67,9 @@ async function start(): Promise<void> {
     shown = v;
     dirty = true;
   };
-  let dirty = true, held = false;
   show(view);
-  vp.warm(view);
+  if (devMode) vp.warm(view);
+  document.querySelector('#boot')?.remove();
 
   // ── 画面の部品 ──────────────────────────────────────────────────────
   const hint = h('p', { class: 'hint' });
@@ -218,5 +235,6 @@ async function start(): Promise<void> {
 
 start().catch((e: unknown) => {
   console.error(e);
+  document.querySelector('#boot')?.remove();
   ui.append(h('div', { class: 'error' }, h('h2', {}, '絵本をひらけませんでした'), h('p', {}, e instanceof Error ? e.message : String(e))));
 });
