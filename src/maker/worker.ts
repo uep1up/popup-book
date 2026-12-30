@@ -2,8 +2,6 @@
 import { type Plane, plane } from './imageOps.ts';
 import { pseudoDepth } from './pseudo.ts';
 import { splitLayers } from './split.ts';
-import mjs from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url';
-import wasm from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url';
 
 export const MODEL = 'onnx-community/depth-anything-v2-small';
 
@@ -24,9 +22,7 @@ let ready: Promise<{ run: Estimator; device: 'webgpu' | 'wasm'; RawImage: new (d
 
 function loadModel(id: number): NonNullable<typeof ready> {
   ready ??= (async () => {
-    const { env, pipeline, RawImage } = await import('@huggingface/transformers');
-    const w = env.backends.onnx.wasm;
-    if (w) w.wasmPaths = { mjs: new URL(mjs, self.location.href).href, wasm: new URL(wasm, self.location.href).href };
+    const { pipeline, RawImage } = await import('@huggingface/transformers');
     const size = new Map<string, [number, number]>();
     const progress_callback = (p: { status: string; file?: string; loaded?: number; total?: number }): void => {
       if (p.status !== 'progress' || !p.file || !p.total) return;
