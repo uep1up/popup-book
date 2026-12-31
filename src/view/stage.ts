@@ -8,11 +8,20 @@ import { halton, type Grade } from './pipeline.ts';
 /** 1 world = 100 mm */
 export const S = 0.01;
 
-// 影の回転パターンをサンプルごとに変える。uniform を増やさず shadowRadius の端数に乱数を載せる
-THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replaceAll(
-  'interleavedGradientNoise( gl_FragCoord.xy ) * PI2',
-  '( interleavedGradientNoise( gl_FragCoord.xy ) + fract( shadowRadius * 997.0 ) ) * PI2',
-);
+// 影を 12 タップの Vogel Disk PCF に引き上げ、サンプルごとに回転角を変えてジャギーとざらつきを抑える
+THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment
+  .replace(
+    /shadow = \(\s*texture\( shadowMap, vec3\( shadowCoord\.xy \+ vogelDiskSample\( 0, 5, phi \) \* radius, shadowCoord\.z \) \) \+[\s\S]*?vogelDiskSample\( 4, 5, phi \) \* radius, shadowCoord\.z \) \)\s*\) \* 0\.2;/,
+    `shadow = 0.0;
+				for ( int i = 0; i < 12; i ++ ) {
+					shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( i, 12, phi ) * radius, shadowCoord.z ) );
+				}
+				shadow /= 12.0;`,
+  )
+  .replaceAll(
+    'interleavedGradientNoise( gl_FragCoord.xy ) * PI2',
+    '( interleavedGradientNoise( gl_FragCoord.xy ) + fract( shadowRadius * 997.0 ) ) * PI2',
+  );
 
 interface LightSpec {
   /** 机から太陽への向き（book 座標: x右 y奥 z上） */
@@ -71,9 +80,10 @@ const SKY: { dir: V3; w: number }[] = [
   { dir: [0.05, 0.1, 1], w: 0.12 },
 ];
 
-/** 太陽光が届く円錐の半角 [rad]。机の奥まで縁が見えない広さ */
+/** 窓枠クッキーの投影幅 [world]。従来のスポットライト（半角 0.52 rad / 距離 17）と同じ寸法 */
 const SUN_CONE = 0.52;
-/** 窓枠の影。太陽のスポットライトに投影する */
+const COOKIE_SPAN = 2 * 17 * Math.tan(SUN_CONE);
+/** 窓枠の影。机の太陽光（directionalLights[0]）に投影する */
 function makeCookie(): THREE.CanvasTexture {
   const n = 1024;
   const c = document.createElement('canvas');
@@ -94,13 +104,14 @@ function makeCookie(): THREE.CanvasTexture {
   g.filter = 'none';
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.NoColorSpace;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   return t;
 }
 
 export class Stage {
   readonly scene = new THREE.Scene();
-  readonly sun: THREE.SpotLight;
+  readonly sun: THREE.DirectionalLight;
   private readonly sky: THREE.DirectionalLight[] = [];
   grade: Grade = { ...LIGHTS.morning.grade };
   bulbLevel = 0;
@@ -109,6 +120,12 @@ export class Stage {
   private sunBase = new THREE.Vector3();
   private readonly desk: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   private readonly center = new THREE.Vector3(0, 0.6, 0);
+  private readonly cookieUniforms: {
+    uCookie: { value: THREE.CanvasTexture };
+    uSunCenter: { value: THREE.Vector3 };
+    uSunRight: { value: THREE.Vector3 };
+    uSunUp: { value: THREE.Vector3 };
+  };
   ready: Promise<void>;
 
   constructor(renderer: THREE.WebGLRenderer, assetBase = './assets/polyhaven/') {
@@ -116,15 +133,19 @@ export class Stage {
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
 
-    this.sun = new THREE.SpotLight(0xffffff, 1, 0, SUN_CONE, 0.2, 0);
+    // 太陽は平行光源にしてシャドウ範囲を本まわりに絞る（実効解像度を約2.2倍に引き上げる）
+    this.sun = new THREE.DirectionalLight(0xffffff, 1);
     this.sun.castShadow = true;
-    this.sun.map = makeCookie();
     this.sun.shadow.mapSize.set(4096, 4096);
-    this.sun.shadow.camera.near = 8;
-    this.sun.shadow.camera.far = 26;
-    // 紙1枚(0.3mm)では自分に影を落とさず、別の紙(≥1mm 離れ)の影は残る量
-    this.sun.shadow.bias = -0.0009;
-    this.sun.shadow.radius = 2.2;
+    const scam = this.sun.shadow.camera;
+    scam.left = scam.bottom = -4.4;
+    scam.right = scam.top = 4.4;
+    scam.near = 2;
+    scam.far = 26;
+    // 線形深度＋高密度なのでバイアスを小さく保て、紙1枚(0.32mm)の自己影を防ぎつつ接地の影を浮かさない
+    this.sun.shadow.bias = -0.00025;
+    this.sun.shadow.normalBias = 0.0016;
+    this.sun.shadow.radius = 2.6;
     this.sun.target.position.copy(this.center);
     this.scene.add(this.sun, this.sun.target);
 
@@ -137,7 +158,8 @@ export class Stage {
       cam.right = cam.top = 3.7;
       cam.near = 1;
       cam.far = 13;
-      l.shadow.bias = -0.0016;
+      l.shadow.bias = -0.0008;
+      l.shadow.normalBias = 0.002;
       l.shadow.radius = 5;
       l.target.position.copy(this.center);
       this.scene.add(l, l.target);
@@ -149,7 +171,42 @@ export class Stage {
     // 上面の UV を実寸に: テクスチャ1枚 = 1.25m
     const pos = geo.getAttribute('position'), uv = geo.getAttribute('uv') as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / 12.5 + 0.13, pos.getZ(i) / 12.5 + 0.31);
-    this.desk = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }));
+    this.cookieUniforms = {
+      uCookie: { value: makeCookie() },
+      uSunCenter: { value: this.center.clone() },
+      uSunRight: { value: new THREE.Vector3(1, 0, 0) },
+      uSunUp: { value: new THREE.Vector3(0, 1, 0) },
+    };
+    const deskMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
+    deskMat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, this.cookieUniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vDeskWorld;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDeskWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+          uniform sampler2D uCookie;
+          uniform vec3 uSunCenter;
+          uniform vec3 uSunRight;
+          uniform vec3 uSunUp;
+          varying vec3 vDeskWorld;`)
+        .replace(
+          '#include <lights_fragment_begin>',
+          THREE.ShaderChunk.lights_fragment_begin.replace(
+            'getDirectionalLightInfo( directionalLight, directLight );',
+            `getDirectionalLightInfo( directionalLight, directLight );
+            #if UNROLLED_LOOP_INDEX == 0
+            {
+              vec3 d = vDeskWorld - uSunCenter;
+              vec2 cuv = vec2( 0.5 + dot( d, uSunRight ) / ${COOKIE_SPAN.toFixed(4)}, 0.5 + dot( d, uSunUp ) / ${COOKIE_SPAN.toFixed(4)} );
+              directLight.color *= texture2D( uCookie, cuv ).r;
+            }
+            #endif`,
+          ),
+        );
+    };
+    deskMat.customProgramCacheKey = () => 'desk-cookie-v1';
+    this.desk = new THREE.Mesh(geo, deskMat);
     this.desk.receiveShadow = true;
     this.scene.add(this.desk);
 
@@ -212,6 +269,7 @@ export class Stage {
     for (const [k, w] of all) dir.addScaledVector(dirToThree(LIGHTS[k].sunDir), w);
     this.sunBase.copy(this.center).addScaledVector(dir.normalize(), 17);
     this.sun.position.copy(this.sunBase);
+    this.updateCookieBasis(this.sunBase);
     color((p) => p.sunColor, (p) => p.sun, this.sun.color);
     this.sun.intensity = mix((p) => p.sun);
     const sky = mix((p) => p.sky) * Math.PI * 0.62;
@@ -229,28 +287,40 @@ export class Stage {
     this.grade = Object.fromEntries((Object.keys(LIGHTS.morning.grade) as (keyof Grade)[]).map((k) => [k, mix((p) => p.grade[k])])) as unknown as Grade;
   }
 
-  /** 光源を面積のある光源としてずらす。index<0 で基準位置 */
-  jitterLights(index: number, hard = false): void {
+  private updateCookieBasis(sunPos: THREE.Vector3): void {
+    const n = sunPos.clone().sub(this.center).normalize();
+    const u = new THREE.Vector3(0, 1, 0).cross(n).normalize();
+    const v = n.clone().cross(u);
+    this.cookieUniforms.uSunRight.value.copy(u);
+    this.cookieUniforms.uSunUp.value.copy(v);
+  }
+
+  /** 光源を面積のある光源としてずらす。index<0 で基準位置。moving=true の間は少ないサンプル数でも影が暴れないよう揺らし幅を抑える */
+  jitterLights(index: number, moving = false): void {
     const j = Math.max(0, index);
     const frac = halton(j + 1, 2) / 997;
-    this.sun.shadow.radius = (hard ? 1.2 : 2.2) + frac;
+    this.sun.shadow.radius = (moving ? 3.2 : 2.5) + frac;
     this.sun.position.copy(this.sunBase);
     if (index >= 0) {
-      // 太陽 + うす雲: 視直径 約1.6°
-      const r = 0.24 * Math.sqrt(halton(j + 1, 3)), a = 2 * Math.PI * halton(j + 1, 5);
+      // 太陽 + うす雲: 視直径 約1.6°（操作中は揺らし幅を絞り、12タップPCFで滑らかに保つ）
+      const spread = moving ? 0.05 : 0.24;
+      const r = spread * Math.sqrt(halton(j + 1, 3)), a = 2 * Math.PI * halton(j + 1, 5);
       const n = this.sunBase.clone().sub(this.center).normalize();
       const u = new THREE.Vector3(0, 1, 0).cross(n).normalize();
       const v = n.clone().cross(u);
       this.sun.position.addScaledVector(u, r * Math.cos(a)).addScaledVector(v, r * Math.sin(a));
     }
+    this.updateCookieBasis(this.sun.position);
+    const skySpread = moving ? 0.16 : 0.85;
+    const skySpreadY = moving ? 0.12 : 0.6;
     this.sky.forEach((l, i) => {
-      l.shadow.radius = (index >= 0 ? 3 : 6) + halton(j * 7 + i + 1, 2) / 997;
+      l.shadow.radius = (index < 0 ? 6 : moving ? 5.2 : 3.2) + halton(j * 7 + i + 1, 2) / 997;
       const d = dirToThree(SKY[i]!.dir);
       if (index >= 0) {
         const k = j + i * 37 + 1;
-        d.x += (halton(k, 2) - 0.5) * 0.85;
-        d.y += (halton(k, 3) - 0.5) * 0.6;
-        d.z += (halton(k, 5) - 0.5) * 0.85;
+        d.x += (halton(k, 2) - 0.5) * skySpread;
+        d.y += (halton(k, 3) - 0.5) * skySpreadY;
+        d.z += (halton(k, 5) - 0.5) * skySpread;
         d.y = Math.max(0.16, d.y);
         d.normalize();
       }

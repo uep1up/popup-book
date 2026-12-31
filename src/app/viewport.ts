@@ -197,7 +197,7 @@ export class Viewport {
     if (moving) this.pacer.tick(dt * 1000);
     // 前のコマを少し残すと、少ない枚数のざらつきが消える。速く動く間は残像が見えるので控えめにする
     if (this.settling > 0) this.pipe.keep(this.budget * (fast ? 0.3 : 1));
-    for (let i = 0; i < this.budget; i++) this.sample(view, lens, this.seq++ % 4096);
+    for (let i = 0; i < this.budget; i++) this.sample(view, lens, this.seq++ % 4096, this.settling > 0);
     this.pipe.present(this.stage.grade, this.seq, this.screenFx(view));
     return true;
   }
@@ -207,13 +207,13 @@ export class Viewport {
     this.pipe.reset();
     for (let i = 0; i < n; i++) {
       const pose = at((i + 0.5) / n), lens = poseCamera(this.camera, view.fx?.camera(pose) ?? pose, this.aspect, view.scene.book.pageHeight);
-      this.sample(view, lens, i);
+      this.sample(view, lens, i, false);
     }
     this.pipe.present(this.stage.grade, frame, this.screenFx(view));
   }
 
-  private sample(_view: BookView, lens: ReturnType<typeof poseCamera>, i: number): void {
-    this.stage.jitterLights(i);
+  private sample(_view: BookView, lens: ReturnType<typeof poseCamera>, i: number, moving = false): void {
+    this.stage.jitterLights(i, moving);
     this.renderer.shadowMap.needsUpdate = true;
     this.pipe.addSample(this.stage.scene, this.camera, lens, i, true);
   }
