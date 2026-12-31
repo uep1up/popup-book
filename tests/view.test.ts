@@ -6,11 +6,19 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { type PopUpScene, dot, lin, openAt, solveBook, sub, turning } from '../src/core/index.ts';
 import type { V3 } from '../src/core/index.ts';
-import { DURATION, movieAt } from '../src/app/movie/timeline.ts';
+import { awakenedReel } from '../src/app/movie/awakened.ts';
+import { gachaReel } from '../src/app/movie/gacha.ts';
+import type { Reel } from '../src/app/movie/path.ts';
+import { reelFor } from '../src/app/movie/timeline.ts';
+import { Spells } from '../src/app/spells.ts';
 import { BookView } from '../src/view/bookView.ts';
 import { poseCamera } from '../src/view/camera.ts';
+import { CUE_SECONDS } from '../src/view/fx/cues.ts';
 
-const scene = JSON.parse(readFileSync(new URL('../public/scenes/storybook/scene.json', import.meta.url), 'utf8')) as PopUpScene;
+const read = (id: string): PopUpScene => JSON.parse(readFileSync(new URL(`../public/scenes/${id}/scene.json`, import.meta.url), 'utf8')) as PopUpScene;
+
+describe.each(['storybook', 'grimoire', 'gacha'])('%s', (id) => {
+const scene = read(id);
 const view = new BookView(scene, new Map());
 const n = scene.spreads.length;
 
@@ -55,33 +63,123 @@ describe('ページをめくっている途中', () => {
   });
 
   it('紙に触れるまで倒れた豆電球は描かない', () => {
-    const lit = (x: number): number => {
-      view.update({ book: openAt(n, 1, x), spread: scene.spreads.map(() => ({ pull: 1, train: 0 })), time: 0, confetti: 0 });
-      return view.spreads[1]!.bulbs.filter((b) => b.mesh.visible).length;
+    const spec = scene.spreads[1]!, lit = (x: number, pull: number): string[] => {
+      view.update({ book: openAt(n, 1, x), spread: scene.spreads.map(() => ({ pull, train: 0 })), time: 0, confetti: 0 });
+      return view.spreads[1]!.bulbs.flatMap((b, i) => (b.mesh.visible ? [spec.bulbs![i]!.id] : []));
     };
-    const all = scene.spreads[1]!.bulbs!.length;
-    expect(lit(1)).toBe(all);
-    expect(lit(0.03)).toBe(0);
-    // 昼（タブを引く前）は、夜の街が紙の下にしまわれている
-    view.update({ book: openAt(n, 1, 1), spread: scene.spreads.map(() => ({ pull: 0, train: 0 })), time: 0, confetti: 0 });
-    expect(view.spreads[1]!.bulbs.filter((b) => b.mesh.visible)).toHaveLength(0);
+    // タブを引く前と後で、めくれる紙の下にしまわれるほうの電球は消える
+    const on = (fold: string): string[] => spec.bulbs!.filter((b) => { const m = spec.mechanisms.find((x) => x.id === b.panel.split('.')[0]); return m?.type === 'vfold' && m.on === fold; }).map((b) => b.id);
+    expect(on('flip.after').length).toBeGreaterThan(0);
+    expect(lit(1, 1)).toEqual(on('flip.after'));
+    expect(lit(1, 0)).toEqual(on('flip.before'));
+    expect(lit(0.03, 1)).toEqual([]);
   });
 });
 
 describe('撮影モード', () => {
-  it('表紙やページが立ち上がっても、上端が画面から出ない', () => {
-    const cam = new THREE.PerspectiveCamera(), { pageWidth, pageHeight: H, overhang: o } = scene.book, r = pageWidth + o;
-    let top = 0, when = 0;
-    for (let t = 0; t < DURATION; t += 1 / 30) {
-      if (t > 9.7 && t < 11.6) continue; // タブに寄る場面は、街の上をわざと切っている
-      const { view: state, pose } = movieAt(t);
-      poseCamera(cam, pose, 16 / 9, H);
-      for (const g of solveBook(scene.book, scene.spreads, state.book).gutters) for (const a of [0, g.angle]) for (const y of [-o, H + o]) {
-        const q = lin(g.o, [y, g.k], [r * Math.cos(a), g.b], [r * Math.sin(a), g.n]);
-        const v = view.root.localToWorld(new THREE.Vector3(...q)).project(cam).y;
-        if (v > top) { top = v; when = t; }
-      }
+  // 見開き2でタブに寄る場面は、本の上をわざと切っている
+  it('表紙やページが立ち上がっても、上端が画面から出ない', () => framed(scene, view, reelFor(view), 9.7, 11.6));
+});
+});
+
+/** 台本のどのコマでも、立ち上がった紙の上端が画面に入っている（close〜until の寄りは除く） */
+function framed(scene: PopUpScene, view: BookView, reel: Reel, close: number, until: number): void {
+  const cam = new THREE.PerspectiveCamera(), { pageWidth, pageHeight: H, overhang: o } = scene.book, r = pageWidth + o;
+  let top = 0, when = 0;
+  for (let t = 0; t < reel.seconds; t += 1 / 30) {
+    if (t > close && t < until) continue;
+    const { view: state, pose } = reel.at(t);
+    poseCamera(cam, pose, 16 / 9, H);
+    for (const g of solveBook(scene.book, scene.spreads, state.book).gutters) for (const a of [0, g.angle]) for (const y of [-o, H + o]) {
+      const q = lin(g.o, [y, g.k], [r * Math.cos(a), g.b], [r * Math.sin(a), g.n]);
+      const v = view.root.localToWorld(new THREE.Vector3(...q)).project(cam).y;
+      if (v > top) { top = v; when = t; }
     }
-    expect(top, `${when.toFixed(2)}秒で画面の高さの ${(((1 - top) / 2) * 100).toFixed(1)}% しか余っていない`).toBeLessThan(0.96);
+  }
+  expect(top, `${when.toFixed(2)}秒で画面の高さの ${(((1 - top) / 2) * 100).toFixed(1)}% しか余っていない`).toBeLessThan(0.96);
+}
+
+describe('演出つきの本', () => {
+  const scene = read('grimoire'), reel = awakenedReel(scene);
+
+  it('表紙やページが立ち上がっても、上端が画面から出ない', () => framed(scene, new BookView(scene, new Map()), reel, 10.9, 12.3));
+
+  it('撮影の始まりと終わりがつながる', () => {
+    const a = reel.at(0), b = reel.at(reel.seconds - 1e-4);
+    for (const k of [0, 1, 2]) { expect(b.pose.eye[k]).toBeCloseTo(a.pose.eye[k]!, 1); expect(b.pose.target[k]).toBeCloseTo(a.pose.target[k]!, 1); }
+    expect([a.view.fx!.cover, b.view.fx!.cover!]).toEqual([0, expect.closeTo(0, 4)]);
+    // 見せ場は、本が閉じ始める前に終わっている
+    for (const c of b.view.fx!.cues) expect(c.at + CUE_SECONDS[c.kind]).toBeLessThan(32.2);
+  });
+
+  it('開き切ると一度だけ始まり、タブを戻すか閉じるともう一度できる', () => {
+    const s = new Spells(), kinds = (): string => s.cues.map((c) => `${c.kind}@${c.at}`).join(' ');
+    s.update(0, 'summon', 0.9, 0);
+    expect(kinds()).toBe('');
+    s.update(1, 'summon', 1, 0);
+    s.update(2, 'summon', 1, 0);
+    expect(kinds()).toBe('summon@1');
+    s.update(3, 'seal', 1, 0.5);
+    expect(kinds()).toBe('summon@1');
+    s.update(4, 'seal', 1, 1);
+    s.update(5, 'seal', 1, 1);
+    expect(kinds()).toBe('summon@1 unseal@4');
+    s.update(6, 'seal', 1, 0);
+    s.update(7, 'seal', 1, 1);
+    expect(kinds()).toBe('summon@1 unseal@7');
+    s.update(8, 'dragon', 1, 1);
+    s.update(9, 'dragon', 0.2, 1);
+    s.update(10, 'dragon', 1, 1);
+    expect(kinds()).toBe('summon@1 unseal@7 battle@10');
+  });
+
+  it('連打しても、一度に見える魔法は3つまで。終わったものは片づく', () => {
+    const s = new Spells();
+    for (let i = 0; i < 9; i++) s.cast(i * 0.1, [0, 0, 0]);
+    expect(s.cues.map((c) => c.n)).toEqual([6, 7, 8]);
+    s.update(0.9 + CUE_SECONDS.cast, 'dragon', 1, 0);
+    expect(s.cues.filter((c) => c.kind === 'cast')).toHaveLength(0);
+  });
+});
+
+describe('星呼びの書', () => {
+  const scene = read('gacha'), view = new BookView(scene, new Map(scene.spreads[2]!.deck!.map((id) => [id, new THREE.Texture()]))), reel = gachaReel(scene), wish = view.spreads[1]!, shower = view.spreads[2]!;
+  const state = (t: number): ReturnType<Reel['at']>['view'] => reel.at(t).view;
+
+  it('表紙やページが立ち上がっても、上端が画面から出ない', () => framed(scene, view, reel, 9.2, 10));
+
+  it('撮影の始まりと終わりがつながる', () => {
+    const a = reel.at(0), b = reel.at(reel.seconds - 1e-4);
+    for (const k of [0, 1, 2]) { expect(b.pose.eye[k]).toBeCloseTo(a.pose.eye[k]!, 1); expect(b.pose.target[k]).toBeCloseTo(a.pose.target[k]!, 1); }
+    expect([a.view.fx!.cover, b.view.fx!.cover!]).toEqual([0, expect.closeTo(0, 4)]);
+    expect(b.view.spread[1]!.pull).toBeCloseTo(a.view.spread[1]!.pull, 4);
+  });
+
+  it('呼ばれた1人だけが表に出て、入れ替わるのは紙がしまわれているときだけ', () => {
+    let who = wish.variant, swaps = 0;
+    for (let t = 0; t < reel.seconds; t += 1 / 60) {
+      view.update(state(t));
+      if (wish.root.visible && wish.open) expect(new Set(wish.parts.filter((p) => p.variant && p.mesh.visible).map((p) => p.variant))).toEqual(new Set([wish.variant]));
+      if (wish.variant !== who) { swaps++; who = wish.variant; expect(state(t).spread[1]!.pull).toBeLessThan(0.02); }
+    }
+    expect(swaps).toBeGreaterThanOrEqual(2);
+  });
+
+  it('隠れている紙は、クリックの対象にならない', () => {
+    view.update(state(20));
+    const hidden = wish.parts.filter((p) => p.variant && p.variant !== wish.variant).map((p) => p.mesh), on = view.pickables();
+    expect(hidden.length).toBeGreaterThan(8);
+    expect(hidden.some((m) => on.includes(m))).toBe(false);
+  });
+
+  it('札は、出た人の絵に替わる（紙の形はそのまま）', () => {
+    const cards = shower.parts.filter((p) => p.card), shape = cards.map((p) => p.mesh.geometry), map = (): unknown[] => cards.map((p) => (p.mesh.material as THREE.MeshStandardMaterial).map);
+    view.update(state(25));
+    const back = map();
+    view.update(state(33));
+    expect(new Set(cards.map((p) => p.card!.slot)).size).toBe(10);
+    map().forEach((m, i) => { expect(m).toBeInstanceOf(THREE.Texture); expect(m).not.toBe(back[i]); });
+    expect(cards.map((p) => p.mesh.geometry)).toEqual(shape);
+    for (const p of cards) expect(p.mesh.scale.toArray()).toEqual([1, 1, 1]);
   });
 });

@@ -5,6 +5,7 @@ export * from './vfold.ts';
 export * from './pullflip.ts';
 export * from './rail.ts';
 export * from './types.ts';
+export * from './variant.ts';
 export * from './solver.ts';
 export * from './book.ts';
 export * from './confetti.ts';

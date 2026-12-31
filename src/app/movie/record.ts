@@ -3,7 +3,8 @@ import { Zip, ZipPassThrough } from 'fflate';
 import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, WebMOutputFormat, canEncodeVideo } from 'mediabunny';
 import type { BookView } from '../../view/bookView.ts';
 import type { Viewport } from '../viewport.ts';
-import { DURATION, type Script, movieAt } from './timeline.ts';
+import type { Script } from './path.ts';
+import { reelFor } from './timeline.ts';
 
 export type MovieFormat = 'mp4' | 'webm' | 'png';
 export interface RecordOptions {
@@ -15,7 +16,7 @@ export interface RecordOptions {
   /** 一部だけ書き出す [s] */
   from?: number;
   to?: number;
-  /** 台本。省略すると撮影モードの24秒 */
+  /** 台本。省略すると撮影モードのもの */
   script?: Script;
 }
 export interface Recorded { name: string; type: string; data: Uint8Array<ArrayBuffer> }
@@ -24,7 +25,7 @@ const png = (c: HTMLCanvasElement): Promise<Uint8Array> =>
   new Promise((ok, ng) => c.toBlob(async (b) => (b ? ok(new Uint8Array(await b.arrayBuffer())) : ng(new Error('PNG に変換できませんでした'))), 'image/png'));
 
 /** 時刻 t の1コマを描く。シャッターは 180°（1コマの半分の時間）ぶん開ける */
-export async function renderFrame(vp: Viewport, view: BookView, t: number, fps: number, samples: number, frame: number, script: Script = movieAt): Promise<void> {
+export async function renderFrame(vp: Viewport, view: BookView, t: number, fps: number, samples: number, frame: number, script: Script = reelFor(view).at): Promise<void> {
   await vp.bake(view, samples, frame, (sub) => {
     const m = script(t + (0.5 * sub) / fps);
     vp.pose(view, m.view, m.lights);
@@ -33,7 +34,7 @@ export async function renderFrame(vp: Viewport, view: BookView, t: number, fps: 
 }
 
 export async function recordMovie(vp: Viewport, view: BookView, o: RecordOptions, onProgress: (done: number, total: number) => void, signal: AbortSignal): Promise<Recorded | null> {
-  const from = Math.round((o.from ?? 0) * o.fps), total = Math.round((o.to ?? DURATION) * o.fps) - from;
+  const from = Math.round((o.from ?? 0) * o.fps), total = Math.round((o.to ?? reelFor(view).seconds) * o.fps) - from;
   const base = `popup-book_${o.width}x${o.height}_${o.fps}fps`;
   vp.setFixedSize({ w: o.width, h: o.height });
   try {

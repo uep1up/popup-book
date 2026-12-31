@@ -1,5 +1,7 @@
+# プログラム（/app/*）には長期キャッシュを付けない。ここの指定は 404 にも付くので、デプロイの切り替わりに開いた人が「無い」を覚え込んでしまう
+
 /assets/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=86400
 
 /scenes/*
   Cache-Control: public, max-age=86400

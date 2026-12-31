@@ -540,10 +540,28 @@ class PopUpBook:
         cu.extrude = m['strapWidth'] / 2 * MM
         sp = cu.splines.new('POLY')
         sp.points.add(2)
-        cu.materials.append(self.paper.get(color='#ccd4d0'))
+        mat, slide = self._strap_paper(m)
+        cu.materials.append(mat)
         ob = link(bpy.data.objects.new('strap', cu), self.coll)
         ob.matrix_world = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
-        self.strap = (cu, m, {})
+        self.strap = (cu, m, {}, slide)
+
+    def _strap_paper(self, m):
+        """引く前に地面とつながって見える絵を刷る。絵の位置は attach から測った紙の長さで決まるので、引くと絵ごと滑る"""
+        tex = m.get('strapFront')
+        if not tex:
+            return self.paper.get(), None
+        mat = self.paper.get(tex, uv='')
+        img = next(n for n in mat.node_tree.nodes if n.type == 'TEX_IMAGE')
+        x0, _, x1, _ = self.paper.textures[tex]['rect']
+        # 曲線の UV は U が attach→slot で 0→1、V が幅。U に、いま上に出ている紙の長さを掛けて絵の x に直す
+        at = mat.node_tree.nodes.new('ShaderNodeMapping')
+        at.name = 'slide'
+        at.inputs['Location'].default_value = ((m['r'] - x0) / (x1 - x0), 0, 0)
+        co = mat.node_tree.nodes.new('ShaderNodeTexCoord')
+        mat.node_tree.links.new(co.outputs['UV'], at.inputs['Vector'])
+        mat.node_tree.links.new(at.outputs[0], img.inputs['Vector'])
+        return mat, (mat.node_tree, x1 - x0, [])
 
     def _petals(self, c):
         me = bpy.data.meshes.new('petal')
@@ -591,8 +609,10 @@ class PopUpBook:
             k['loc'].append(tuple(v * MM for v in pos))
             k['energy'].append(bulb * spec['power'] * flick * op * op * BULB_WATT)
         if self.strap and s.pull:
-            cu, m, k = self.strap
+            _, _, k, slide = self.strap
             pl = s.pull
+            if slide:
+                slide[2].append(-pl.strapFree / slide[1])
             for i, q in enumerate((pl.attach, pl.strapMid, pl.slot)):
                 w = K.lin(q, (0.3, g.n))
                 for c, v in enumerate((w[0] * MM, w[2] * MM, -w[1] * MM)):
@@ -652,13 +672,15 @@ class PopUpBook:
             curve.setdefault('splines[0].bezier_points[%d].%s' % (i, attr), {})[c] = v
         bake(self.spine_curve, curve, frames)
         if self.strap:
-            cu, _, keys = self.strap
+            cu, _, keys, slide = self.strap
             k = {}
             for (i, c), v in keys.items():
                 k.setdefault('splines[0].points[%d].co' % i, {})[c] = v
             for i in range(3):
                 cu.splines[0].points[i].co[3] = 1.0
             bake(cu, k, frames)
+            if slide:
+                bake(slide[0], {'nodes["slide"].inputs[3].default_value': {0: slide[2]}}, frames)
         for spec, ob, lo, em, k in self.bulbs:
             loc = {i: [p[i] for p in k['loc']] for i in range(3)}
             bake(ob, {'location': loc, 'hide_render': {0: k['hide']}}, frames)

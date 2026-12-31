@@ -4,7 +4,8 @@
   "workers_dev": false,
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    // 無いファイルに index.html を返すと、切り替わりの数秒に開いた人が HTML を JS として長期キャッシュしてしまう
+    "not_found_handling": "none"
   },
   "routes": [
     {

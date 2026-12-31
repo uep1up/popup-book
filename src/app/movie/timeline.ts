@@ -1,20 +1,18 @@
 /**
- * 撮影モードの台本（24秒・つなぎ目なしのループ）。
+ * 撮影モードの台本（24秒・つなぎ目なしのループ。演出つきの本は awakened.ts と gacha.ts）。
  * 時刻 t だけから、本の姿勢・タブ・電車・光・カメラがすべて決まる。画面での再生と書き出しは同じ関数を通る。
  */
-import { type V3, DEG, clamp, openAt, turning } from '../../core/index.ts';
-import type { ViewState } from '../../view/bookView.ts';
-import type { CameraPose } from '../../view/camera.ts';
-import { orbitPose } from '../framing.ts';
+import { clamp, openAt, turning } from '../../core/index.ts';
+import type { LightName, PopUpScene } from '../../core/types.ts';
+import type { BookView } from '../../view/bookView.ts';
 import { smoother } from '../nav.ts';
-import { type Weights, lightWeights, mixWeights } from '../storybook.ts';
+import { type Weights, coverLight, lightWeights, mixWeights } from '../storybook.ts';
+import { awakenedReel } from './awakened.ts';
+import { gachaReel } from './gacha.ts';
+import { type Key, type Reel, type Script, cameraPath, ramp } from './path.ts';
 
-export const DURATION = 24;
+const DURATION = 24;
 
-/** 時刻 [s] から、本の姿勢・光・カメラを決める関数 */
-export type Script = (time: number) => { view: ViewState; lights: Weights; pose: CameraPose };
-
-interface Key { t: number; az: number; el: number; dist: number; target: V3; focus: V3; fstop: number }
 // 見せ場ごとの構図: 閉じた本 → 春（電車を低く追う）→ めくり → 昼の街 → タブに寄る → 夜の屋台に寄る → めくり → 城を見上げる → 閉じる
 const KEYS: Key[] = [
   { t: 0.0, az: 20, el: 41, dist: 650, target: [104, 132, 6], focus: [104, 128, 14], fstop: 5.6 },
@@ -36,40 +34,26 @@ const KEYS: Key[] = [
   { t: 22.6, az: 17, el: 31, dist: 870, target: [62, 134, 58], focus: [50, 114, 40], fstop: 7 },
 ];
 
-/** 周期つきの Catmull–Rom（時間間隔の違いを考慮した接線） */
-function camera(t: number): CameraPose {
-  const n = KEYS.length;
-  let i = KEYS.findIndex((_, k) => (KEYS[k + 1]?.t ?? DURATION) > t);
-  if (i < 0) i = n - 1;
-  const at = (k: number): { t: number; v: number[] } => {
-    const m = ((k % n) + n) % n, q = KEYS[m]!;
-    return { t: q.t + Math.floor(k / n) * DURATION, v: [q.az, q.el, Math.log(q.dist), ...q.target, ...q.focus, Math.log(q.fstop)] };
-  };
-  const [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
-  const L = c.t - b.t, u = clamp((t - b.t) / L, 0, 1), u2 = u * u, u3 = u2 * u;
-  const v = b.v.map((p1, k) => {
-    const p2 = c.v[k]!;
-    const m1 = ((p2 - a.v[k]!) / (c.t - a.t)) * L, m2 = ((d.v[k]! - p1) / (d.t - b.t)) * L;
-    return (2 * u3 - 3 * u2 + 1) * p1 + (u3 - 2 * u2 + u) * m1 + (-2 * u3 + 3 * u2) * p2 + (u3 - u2) * m2;
-  });
-  return orbitPose({ az: v[0]! * DEG, el: v[1]! * DEG, dist: Math.exp(v[2]!), target: [v[3]!, v[4]!, v[5]!], focus: [v[6]!, v[7]!, v[8]!], fstop: Math.exp(v[9]!), lens: 40 });
-}
-
-const ramp = (t: number, a: number, b: number): number => smoother((t - a) / (b - a));
-
-export const movieAt: Script = (time) => {
+/** 3見開き・2つ目にタブ、という構成の本ならどれでも撮れる */
+const plain = ({ book: cover, spreads: [s1, s2, s3] }: PopUpScene): Script => (time) => {
   const t = ((time % DURATION) + DURATION) % DURATION;
   const open = ramp(t, 0.9, 3.7), turn1 = ramp(t, 7.0, 9.3), turn2 = ramp(t, 15.6, 18.0), shut = ramp(t, 21.3, 23.7);
   // 引いたタブは、ページをめくったあと（夜の街が閉じてから）戻す。最後のコマが最初のコマにつながる
   const pull = ramp(t, 10.9, 13.2) * (1 - ramp(t, 18.2, 19.6));
   const book = t < 7.0 ? openAt(3, 0, open) : t < 9.3 ? turning(3, 0, turn1) : t < 15.6 ? openAt(3, 1, 1) : t < 18.0 ? turning(3, 1, turn2) : openAt(3, 2, 1 - shut);
   const train = clamp((t - 3.1) / 3.7, 0, 1);
-  const night = lightWeights('morning', 'night', pull);
-  // 城を閉じ終えると夕方から朝へ戻り、最初のコマにつながる
-  const lights = t < 15.6 ? night : t < 21.3 ? mixWeights(night, { sunset: 1 }, turn2) : mixWeights({ sunset: 1 }, { morning: 1 }, ramp(t, 21.9, 23.9));
+  const lit = (l: LightName | undefined): Weights => ({ [l ?? 'morning']: 1 });
+  const closed = lit(cover.light ?? s1!.light), first = lit(s1!.light), last = lit(s3!.light), second = lightWeights(s2!.light ?? 'morning', s2!.lightPulled, pull);
+  // 最後のページを閉じ終えると、閉じた本の光へ戻り、最初のコマにつながる
+  const lights = t < 7.0 ? mixWeights(closed, first, coverLight(open)) : t < 9.3 ? mixWeights(first, second, turn1) : t < 21.3 ? mixWeights(second, last, turn2) : mixWeights(last, closed, ramp(t, 21.9, 23.9));
   return {
     view: { book, spread: [0, 1, 2].map(() => ({ pull, train: train * train * (3 - 2 * train) })), time: t, confetti: smoother((open - 0.72) / 0.28) * (1 - ramp(t, 7.0, 8.5)) },
     lights,
     pose: camera(t),
   };
 };
+
+const camera = cameraPath(KEYS, DURATION);
+
+/** この本の台本 */
+export const reelFor = (v: Pick<BookView, 'scene' | 'fx'>): Reel => (v.fx ? (v.scene.spreads.some((s) => s.deck) ? gachaReel : awakenedReel)(v.scene) : { seconds: DURATION, at: plain(v.scene) });

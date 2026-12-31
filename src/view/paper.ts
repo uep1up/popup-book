@@ -9,7 +9,7 @@ import * as THREE from 'three';
 const N = 512;
 
 /** 値ノイズ（タイル可能） */
-function tileNoise(size: number, cells: number, seed: number): Float32Array {
+export function tileNoise(size: number, cells: number, seed: number): Float32Array {
   let s = seed >>> 0;
   const rnd = (): number => {
     s = (s + 0x6d2b79f5) >>> 0;
@@ -165,6 +165,7 @@ export function makePaperMaterial(o: PaperOptions = {}): THREE.MeshStandardMater
         vec3 seen = mix( mix( frontInk, backInk, isBack ), uPaper, isEdge );
         // 紙の地の白さのムラ（ごく弱く）
         seen *= 0.985 + 0.03 * fiber.b;
+        seen *= diffuse; // 影絵にするとき（ふだんは 1）
         diffuseColor.rgb = seen;
         // 裏からの光: 反対側のインクも通ってくる。白いところほどよく透ける
         vec3 other = mix( backInk, frontInk, isBack );

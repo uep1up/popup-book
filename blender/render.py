@@ -198,7 +198,8 @@ def main():
     path = Path(a.scene).expanduser().resolve()
     scene = json.loads(path.read_text())
     assert scene.get('format') == 'popup-scene' and scene.get('version') == 1, 'PopUpScene v1 の JSON ではありません'
-    spreads = scene['spreads']
+    # 差し替えのある見開きは、最初の1組だけを組み立てる
+    spreads = scene['spreads'] = [K.pick_variant(s) for s in scene['spreads']]
     ids = [s['id'] for s in spreads]
     j = len(ids) - 1 if a.spread == '' else ids.index(a.spread) if a.spread in ids else int(a.spread)
     spec, book, n = spreads[j], scene['book'], len(spreads)

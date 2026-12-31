@@ -6,9 +6,11 @@ import { splitLayers } from './split.ts';
 export const MODEL = 'onnx-community/depth-anything-v2-small';
 
 export type Request =
+  | { id: number; type: 'warm' }
   | { id: number; type: 'depth'; rgba: Uint8ClampedArray; w: number; h: number; ai: boolean }
   | { id: number; type: 'split'; rgba: Uint8ClampedArray; w: number; h: number; layers: number };
 export type Reply =
+  | { id: number; type: 'warm'; ok: boolean }
   | { id: number; type: 'progress'; text: string; ratio: number }
   | { id: number; type: 'depth'; how: 'webgpu' | 'wasm' | 'pseudo'; why?: string; preview: Uint8ClampedArray; w: number; h: number }
   | { id: number; type: 'split'; layers: { rgba: Uint8ClampedArray<ArrayBuffer>; foot: number; share: number }[]; floor: Uint8ClampedArray; ground: boolean }
@@ -20,7 +22,14 @@ let depth: Plane | null = null;
 type Estimator = (image: unknown) => Promise<{ predicted_depth: { data: Float32Array; dims: number[] } }>;
 let ready: Promise<{ run: Estimator; device: 'webgpu' | 'wasm'; RawImage: new (d: Uint8ClampedArray, w: number, h: number, c: number) => { rgb(): unknown } }> | null = null;
 
-function loadModel(id: number): NonNullable<typeof ready> {
+const watching = new Set<number>();
+let latestProgress: { text: string; ratio: number } | null = null;
+
+async function loadModel(id?: number): Promise<Awaited<NonNullable<typeof ready>>> {
+  if (id !== undefined) {
+    watching.add(id);
+    if (ready !== null && latestProgress !== null) say({ id, type: 'progress', ...latestProgress });
+  }
   ready ??= (async () => {
     const { pipeline, RawImage } = await import('@huggingface/transformers');
     const size = new Map<string, [number, number]>();
@@ -28,7 +37,8 @@ function loadModel(id: number): NonNullable<typeof ready> {
       if (p.status !== 'progress' || !p.file || !p.total) return;
       size.set(p.file, [p.loaded ?? 0, p.total]);
       const [a, b] = [...size.values()].reduce(([x, y], [l, t]) => [x + l, y + t], [0, 0]);
-      say({ id, type: 'progress', text: `奥行きを読み取る AI を準備しています（${(a / 1e6).toFixed(0)} / ${(b / 1e6).toFixed(0)} MB・初回だけ）`, ratio: a / b });
+      latestProgress = { text: `奥行きを読み取る AI を準備しています（${(a / 1e6).toFixed(0)} / ${(b / 1e6).toFixed(0)} MB・初回だけ）`, ratio: a / b };
+      for (const target of watching) say({ id: target, type: 'progress', ...latestProgress });
     };
     const adapter = await (navigator as unknown as { gpu?: { requestAdapter(): Promise<{ features: Set<string> } | null> } }).gpu?.requestAdapter().catch(() => null);
     const plans = [...(adapter ? [{ device: 'webgpu', dtype: adapter.features.has('shader-f16') ? 'fp16' : 'fp32' }] : []), { device: 'wasm', dtype: 'q8' }] as const;
@@ -36,18 +46,29 @@ function loadModel(id: number): NonNullable<typeof ready> {
     for (const o of plans) {
       try {
         const run = (await pipeline('depth-estimation', MODEL, { ...o, progress_callback } as never)) as unknown as Estimator;
+        latestProgress = null;
         return { run, device: o.device as 'webgpu' | 'wasm', RawImage: RawImage as never };
       } catch (e) { last = e; console.warn(`${o.device} では動かせませんでした:`, e); }
     }
+    latestProgress = null;
     throw last;
   })();
-  ready.catch(() => { ready = null; });
-  return ready;
+  ready.catch(() => { ready = null; latestProgress = null; });
+  try {
+    return await ready;
+  } finally {
+    if (id !== undefined) watching.delete(id);
+  }
 }
 
 self.onmessage = async (e: MessageEvent<Request>): Promise<void> => {
   const q = e.data;
   try {
+    if (q.type === 'warm') {
+      const ok = await loadModel().then(() => true, () => false);
+      say({ id: q.id, type: 'warm', ok });
+      return;
+    }
     if (q.type === 'depth') {
       let how: 'webgpu' | 'wasm' | 'pseudo' = 'pseudo', why: string | undefined;
       depth = null;

@@ -74,10 +74,11 @@ type Ask<T> = T extends { id: number } ? Omit<T, 'id'> : never;
 /** 計算用スレッドとの窓口 */
 export class PhotoLab {
   private worker: Worker | null = null;
+  private warmed = false;
   private seq = 0;
   private readonly wait = new Map<number, { ok: (r: Reply) => void; ng: (e: Error) => void; tell?: (text: string, ratio: number) => void }>();
 
-  private ask<T extends 'depth' | 'split'>(m: Ask<Request> & { type: T }, move: Transferable[], tell?: (text: string, ratio: number) => void): Promise<Of<T>> {
+  private ask<T extends 'warm' | 'depth' | 'split'>(m: Ask<Request> & { type: T }, move: Transferable[] = [], tell?: (text: string, ratio: number) => void): Promise<Of<T>> {
     if (!this.worker) {
       this.worker = new Worker(new URL('../../maker/worker.ts', import.meta.url), { type: 'module' });
       this.worker.onmessage = (e: MessageEvent<Reply>) => {
@@ -94,6 +95,13 @@ export class PhotoLab {
       this.wait.set(id, { ok: ok as (r: Reply) => void, ng, ...(tell ? { tell } : {}) });
       this.worker!.postMessage({ ...m, id }, move);
     });
+  }
+
+  warm(): Promise<boolean> {
+    if (this.warmed) return Promise.resolve(true);
+    if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return Promise.resolve(false);
+    this.warmed = true;
+    return this.ask({ type: 'warm' }).then((r) => { if (!r.ok) this.warmed = false; return r.ok; }, () => { this.warmed = false; return false; });
   }
 
   depth(p: Photo, ai: boolean, tell: (text: string, ratio: number) => void): Promise<DepthInfo> {

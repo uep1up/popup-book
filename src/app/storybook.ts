@@ -5,6 +5,8 @@ import type { BookView, ViewState } from '../view/bookView.ts';
 import { S } from '../view/stage.ts';
 import { type Orbit, type Pad, Framing, mixOrbit, spreadHeight } from './framing.ts';
 import { BookNav, smoother } from './nav.ts';
+import { type Caster, Spells } from './spells.ts';
+import { Wishes } from './wishes.ts';
 
 export type Weights = Partial<Record<LightName, number>>;
 export interface Tick {
@@ -27,6 +29,9 @@ export const mixWeights = (a: Weights, b: Weights, t: number): Weights => {
   return out;
 };
 
+/** 表紙の開き具合 x に応じた、閉じた本の光 → 見開きの光 の移り具合 */
+export const coverLight = (x: number): number => smoother((x - 0.12) / 0.6);
+
 type Grab =
   | { kind: 'leaf'; key: 'x' | 't'; r: number; y: number; phi: number; lo: number; hi: number; v: number; to: THREE.Vector2 | null }
   | { kind: 'pull'; dir: THREE.Vector2; from: number; at: THREE.Vector2 };
@@ -38,6 +43,8 @@ export class Storybook {
   private pullTo: number | null = null;
   private pullFrom = 0;
   private pullTime = 0;
+  private pullSpan = 1;
+  private pullThen: (() => void) | null = null;
   /** 電車: 0=左の端, 0.5=駅, 1=右の端 */
   private train = 0;
   private trainRun: { to: number; time: number; from: number; dur: number; then?: () => void } | null = null;
@@ -48,10 +55,15 @@ export class Storybook {
   private readonly frames: Framing[];
   private weights: Weights = { morning: 1 };
   private grab: Grab | null = null;
+  /** 演出つきの本だけが持つ */
+  readonly spells: Caster | null;
+  /** 押し始めた場所が立っている紙だったとき: その点と、つかむ前のページ */
+  private aim: { at: V3; frame: string; x: number; j: number; t: number } | null = null;
 
   constructor(readonly view: BookView) {
     const { book, spreads } = view.scene;
     this.nav = new BookNav(spreads.length);
+    this.spells = !view.fx ? null : spreads.some((s) => s.deck) ? new Wishes() : new Spells();
     this.frames = spreads.map((s) => new Framing(book, spreadHeight(s)));
   }
 
@@ -82,6 +94,10 @@ export class Storybook {
     this.wake();
     this.nav.goto(k);
   }
+  close(): void {
+    this.wake();
+    this.nav.close();
+  }
   toggleOpen(): void {
     this.wake();
     if (this.nav.t > 0 || this.nav.x > 0.5) this.nav.close();
@@ -96,24 +112,33 @@ export class Storybook {
   }
   setPull(v: number): void {
     this.wake();
-    this.pullTo = null;
+    this.pullTo = this.pullThen = null;
     this.pull = clamp(v, 0, 1);
   }
-  animatePull(to: number): void {
+  /** seconds: 端から端まで動かすときの長さ, then: 着いたらすること */
+  animatePull(to: number, seconds = (to > 0.5 && this.spells?.pullSeconds) || 2, then: (() => void) | null = null): void {
     this.wake();
     this.pullTo = to;
     this.pullFrom = this.pull;
     this.pullTime = 0;
+    this.pullSpan = Math.min(0.5, seconds / 4) + (seconds - Math.min(0.5, seconds / 4)) * Math.abs(to - this.pull);
+    this.pullThen = then;
+  }
+  /** タブを押した: 引く、または戻す */
+  tapPull(): void {
+    if (this.pull <= 0.5) this.animatePull(1);
+    else if (this.spells?.again) this.animatePull(0, 0.9, () => this.animatePull(1));
+    else this.animatePull(0);
   }
 
   // ── つかむ ──────────────────────────────────────────────────────────
 
   /** クリックした場所に応じて、タブかページをつかむ。つかめなければ false（カメラ操作に回す） */
   pointerDown(p: THREE.Vector2, cam: THREE.PerspectiveCamera, size: THREE.Vector2): boolean {
-    const hit = this.pick(p, cam);
+    const hit = this.pick(p, cam), nav = this.nav;
+    this.aim = hit?.stand ? { at: hit.at, ...hit.stand, j: nav.j, t: nav.t } : null;
     if (!hit) return false;
     this.wake();
-    const nav = this.nav;
     if (hit.tab) {
       const j = nav.current, m = this.spreads[j]!.mechanisms.find((q) => q.type === 'pullflip');
       const f = m ? this.view.solved[j]?.frames.get(`${m.id}.tab`) : undefined;
@@ -121,7 +146,7 @@ export class Storybook {
         const a = this.screen([f.o[0], f.o[1], f.o[2]], cam, size);
         const L = pullStroke({ ...m, gap: m.gapDeg * DEG });
         const b = this.screen([f.o[0] + f.x[0] * L, f.o[1] + f.x[1] * L, f.o[2] + f.x[2] * L], cam, size);
-        this.pullTo = null;
+        this.pullTo = this.pullThen = null;
         this.grab = { kind: 'pull', dir: b.sub(a), from: this.pull, at: this.px(p, size) };
         return true;
       }
@@ -183,7 +208,7 @@ export class Storybook {
     this.grab = null;
     if (!g) return;
     if (g.kind === 'pull') {
-      if (!moved) this.animatePull(this.pull > 0.5 ? 0 : 1);
+      if (!moved) this.tapPull();
       else if (this.pull > 0.6) this.animatePull(1);
       else if (this.pull < 0.25) this.animatePull(0);
       return;
@@ -196,19 +221,37 @@ export class Storybook {
     else nav.goto(nav.j);
   }
 
-  /** カーソルの下にあるもの（'pull' = タブ, 'page' = めくれる紙） */
-  hover(p: THREE.Vector2, cam: THREE.PerspectiveCamera): 'pull' | 'page' | null {
+  /** 演出がひと区切りしたときの案内。無ければ空 */
+  get hint(): string {
+    return this.nav.x > 0.99 && !this.nav.busy && !this.grab ? (this.spells?.hint(this.clock) ?? '') : '';
+  }
+  /** 押し始めた場所が立っている紙で、動かさずに離したなら、そこに魔法をかける（星呼びの書では、しゃべる・呼び直す）。押した拍子につかんだページは元に戻す */
+  cast(): boolean {
+    const { aim, nav } = this;
+    if (!aim) return false;
+    this.grab = null;
+    nav.stop();
+    [nav.j, nav.t] = [aim.j, aim.t];
+    if (nav.x < 1) nav.goto(nav.j);
+    this.wake();
+    this.spells!.cast(this.clock, aim.at, aim.frame, aim.x);
+    return true;
+  }
+
+  /** カーソルの下にあるもの（'pull' = タブ, 'page' = めくれる紙, 'cast' = 魔法をかけられる紙） */
+  hover(p: THREE.Vector2, cam: THREE.PerspectiveCamera): 'pull' | 'page' | 'cast' | null {
     const h = this.pick(p, cam);
-    return h ? (h.tab ? 'pull' : 'page') : null;
+    return h ? (h.tab ? 'pull' : h.stand ? 'cast' : 'page') : null;
   }
 
   private readonly rc = new THREE.Raycaster();
-  private pick(p: THREE.Vector2, cam: THREE.PerspectiveCamera): { at: V3; tab: boolean } | null {
+  private pick(p: THREE.Vector2, cam: THREE.PerspectiveCamera): { at: V3; tab: boolean; stand: { frame: string; x: number } | null } | null {
     this.rc.setFromCamera(p, cam);
     const h = this.rc.intersectObjects(this.view.pickables(), true)[0];
     if (!h) return null;
     const q = this.view.root.worldToLocal(h.point.clone());
-    return { at: [q.x, q.y, q.z], tab: this.view.pullTabs.includes(h.object) };
+    const { nav } = this, part = this.spells && nav.t < 0.01 && nav.x > 0.97 ? this.view.spreads[nav.current]?.parts.find((x) => x.mesh === h.object) : null;
+    return { at: [q.x, q.y, q.z], tab: this.view.pullTabs.includes(h.object), stand: part && !part.frame.startsWith('flip.') ? { frame: part.frame, x: h.object.worldToLocal(h.point.clone()).x } : null };
   }
   private px(p: THREE.Vector2, size: THREE.Vector2): THREE.Vector2 {
     return new THREE.Vector2(((p.x + 1) / 2) * size.x, ((1 - p.y) / 2) * size.y);
@@ -237,13 +280,13 @@ export class Storybook {
 
     if (this.pullTo !== null) {
       this.pullTime += dt;
-      const u = clamp(this.pullTime / (0.5 + 1.5 * Math.abs(this.pullTo - this.pullFrom)), 0, 1);
+      const u = clamp(this.pullTime / this.pullSpan, 0, 1);
       this.pull = this.pullFrom + (this.pullTo - this.pullFrom) * smoother(u);
-      if (u >= 1) this.pullTo = null;
+      if (u >= 1) { const then = this.pullThen; this.pullTo = this.pullThen = null; then?.(); }
       moving = true;
     }
     // 電車は、見開きが開き切ると左から駅へ入ってくる
-    if (spec.train && open > 0.97 && !this.trainShown) { this.trainShown = true; this.train = 0; this.runTrain(0.5, 5.2); }
+    if (spec.train && open > 0.97 && !this.trainShown && (!this.spells || this.clock - (this.spells.cues.find((c) => c.kind === 'summon')?.at ?? Infinity) > 2.4)) { this.trainShown = true; this.train = 0; this.runTrain(0.5, 5.2); }
     if (!spec.train || open < 0.5) { this.trainShown = false; }
     if (this.trainRun) {
       const r = this.trainRun;
@@ -255,8 +298,9 @@ export class Storybook {
     }
     // 花びらと豆電球の揺らぎ。しばらく触られなければ時間を止め、写真のように仕上げる
     this.awake += dt;
-    const lively = (spec.confetti && open > 0.6) || (this.stageBulbs > 0.4 && open > 0.3);
-    const want = this.awake < 16 ? 1 : 0;
+    this.spells?.update(this.clock, spec.id, nav.t > 1e-3 && nav.t < 0.999 ? 0 : open, this.pull); // つかんだだけのページは、めくり始めと数えない
+    const lively = !!this.spells || (spec.confetti && open > 0.6) || (this.stageBulbs > 0.4 && open > 0.3);
+    const want = this.awake < (this.spells ? 45 : 16) ? 1 : 0;
     this.flow += (want - this.flow) * (1 - Math.exp(-dt * 1.6));
     if (this.flow < 0.004) this.flow = 0;
     this.clock += dt * this.flow;
@@ -266,7 +310,7 @@ export class Storybook {
       const s = this.spreads[j]!;
       return lightWeights(s.light ?? 'morning', s.lightPulled, this.pull);
     };
-    const goal = this.light !== 'auto' ? { [this.light]: 1 } : nav.t > 0 ? mixWeights(lit(nav.j), lit(nav.j + 1), smoother(nav.t)) : lit(nav.j);
+    const goal = this.light !== 'auto' ? { [this.light]: 1 } : nav.t > 0 ? mixWeights(lit(nav.j), lit(nav.j + 1), smoother(nav.t)) : book.light ? mixWeights({ [book.light]: 1 }, lit(nav.j), coverLight(nav.x)) : lit(nav.j);
     if (this.approach(goal, dt)) moving = true;
 
     const orbit = nav.t > 0
@@ -281,7 +325,7 @@ export class Storybook {
     // スライダーや外からの操作でも確実に描き直す
     const now = [nav.j, nav.x, nav.t, this.pull, this.train].join();
     if (now !== this.seen) { this.seen = now; moving = true; }
-    return { view: { book: nav.state, spread: this.spreads.map(() => ({ pull: this.pull, train: this.train })), time: this.clock, confetti }, lights: this.weights, orbit, moving, fast };
+    return { view: { book: nav.state, spread: this.spreads.map(() => ({ pull: this.pull, train: this.train })), time: this.clock, confetti, ...(this.spells ? { fx: { time: this.clock, cues: this.spells.cues } } : {}), ...(this.spells?.faces ? { faces: this.spells.faces(this.clock) } : {}) }, lights: this.weights, orbit, moving, fast };
   }
 
   private openness(j: number, pose: ReturnType<typeof solveBook>): number {

@@ -4,12 +4,25 @@ import { type BookPose, type BookState, solveBook, spreadGap } from '../core/boo
 import { innerNormals } from '../core/fold.ts';
 import { BULB_RADIUS, type SolvedSpread, type SpreadState, solveSpread } from '../core/solver.ts';
 import type { ConfettiSpec, PartSpec, PopUpScene, SpreadSpec } from '../core/types.ts';
+import { pickVariant, variantNames } from '../core/variant.ts';
 import { type Frame, type V3, cross, dot, lin, norm, sub } from '../core/vec.ts';
 import { BookBody } from './bookBody.ts';
 import { confettiPose } from './confetti.ts';
 import { makePaperMaterial, paperUniforms } from './paper.ts';
+import type { FxInput } from './fx/cues.ts';
+import type { Fx } from './fx/fx.ts';
 import { buildPartGeometry } from './partGeometry.ts';
 import { S } from './stage.ts';
+
+/** 差し替えできる紙の、いまの顔ぶれ */
+export interface Faces {
+  /** 表に出す機構（MechanismSpec.variant） */
+  variant?: string;
+  /** 札（PartSpec.slot）ごとの絵（SpreadSpec.deck のどれか）。無い番号は、もとの絵 */
+  cards?: readonly (string | undefined)[];
+  /** 差し替えの紙を影絵にする量 0–1（逆光で、だれだかまだ分からない） */
+  shade?: number;
+}
 
 export interface ViewState {
   book: BookState;
@@ -18,6 +31,9 @@ export interface ViewState {
   time: number;
   /** 0–1: 花びらの量 */
   confetti: number;
+  /** 演出つきの本: 何がいつ起きたか */
+  fx?: FxInput;
+  faces?: Faces;
 }
 
 interface PartNode {
@@ -25,9 +41,15 @@ interface PartNode {
   frame: string;
   /** 引っぱるタブ。見開きが閉じても、引き出した分は本の外に残る */
   pull: boolean;
+  variant?: string;
+  /** 札: 番号と、いまの絵 */
+  card?: { slot: number; own: string; now: string };
 }
 interface SpreadNode {
   spec: SpreadSpec;
+  /** 差し替えの名前 → その紙だけを残した見開き */
+  variants: Map<string, SpreadSpec>;
+  variant: string | undefined;
   root: THREE.Group;
   open: boolean;
   /** 左右のページ面。紙はこの内側だけを描く（紙の厚みが、台紙の薄いのど際を突き抜けて隣の見開きに出るのを防ぐ） */
@@ -38,6 +60,7 @@ interface SpreadNode {
   bulbs: { color: THREE.Color; power: number; mesh: THREE.Mesh; arm: THREE.Mesh }[];
 }
 
+const LIT = new THREE.Color(1, 1, 1), DARK = new THREE.Color(0.002, 0.0024, 0.006);
 /** 点光源の数は固定（増減するとシェーダが作り直されて引っかかる） */
 const LAMP_POOL = 10;
 
@@ -58,6 +81,8 @@ export class BookView {
   pose!: BookPose;
   solved: (SolvedSpread | null)[] = [];
   bulbLevel = 0;
+  /** ゲームのような演出。付けた本だけが持つ */
+  fx: Fx | null = null;
 
   constructor(readonly scene: PopUpScene, private readonly textures: Map<string, THREE.Texture>) {
     const { book } = scene;
@@ -75,7 +100,7 @@ export class BookView {
       const root = new THREE.Group();
       const parts: PartNode[] = [];
       const clip: SpreadNode['clip'] = [new THREE.Plane(), new THREE.Plane()];
-      const add = (p: PartSpec, frameKey: string): THREE.Mesh => {
+      const add = (p: PartSpec, frameKey: string, variant?: string): THREE.Mesh => {
         const t = p.thickness ?? book.paperThickness;
         const geo = buildPartGeometry(p, t, p.front ? scene.textures[p.front] : undefined);
         const mesh = new THREE.Mesh(geo, makePaperMaterial({
@@ -87,13 +112,16 @@ export class BookView {
         mesh.castShadow = mesh.receiveShadow = true;
         mesh.name = p.id;
         root.add(mesh);
-        parts.push({ mesh, frame: frameKey, pull: p.role === 'pull' });
+        parts.push({
+          mesh, frame: frameKey, pull: p.role === 'pull', ...(variant === undefined ? {} : { variant }),
+          ...(p.slot === undefined || !p.front ? {} : { card: { slot: p.slot, own: p.front, now: p.front } }),
+        });
         return mesh;
       };
       let strap: SpreadNode['strap'] = null;
       for (const m of spec.mechanisms) {
         for (const p of m.parts) {
-          const mesh = add(p, `${m.id}.${p.panel}`);
+          const mesh = add(p, `${m.id}.${p.panel}`, m.variant);
           if (p.role === 'pull') this.pullTabs.push(mesh);
         }
         if (m.type === 'pullflip') {
@@ -130,7 +158,9 @@ export class BookView {
         return { color: new THREE.Color(b.color), power: b.power, mesh, arm };
       });
       this.root.add(root);
-      this.spreads.push({ spec, root, open: true, clip, parts, strap, petals, bulbs });
+      const variants = new Map(variantNames(spec).map((v) => [v, pickVariant(spec, v)] as const)), [variant] = variants.keys();
+      for (const p of parts) p.mesh.visible = p.variant === undefined || p.variant === variant;
+      this.spreads.push({ spec, variants, variant, root, open: true, clip, parts, strap, petals, bulbs });
     }
     for (let i = 0; i < LAMP_POOL; i++) {
       const l = new THREE.PointLight(0xffffff, 0, 3.6, 2);
@@ -139,9 +169,15 @@ export class BookView {
     }
   }
 
+  /** 見開き j の、いま表に出ている紙だけの設計図（差し替えが無ければ、もとのまま） */
+  shown(j: number): SpreadSpec {
+    const { spec, variants, variant } = this.spreads[j]!;
+    return (variant !== undefined && variants.get(variant)) || spec;
+  }
+
   /** クリックでつかめるもの（花びら・電球を除く、いま見えている紙と表紙） */
   pickables(): THREE.Object3D[] {
-    return [this.body.group, ...this.spreads.filter((s) => s.open).flatMap((s) => s.parts.map((p) => p.mesh))];
+    return [this.body.group, ...this.spreads.filter((s) => s.open).flatMap((s) => s.parts.flatMap((p) => (p.mesh.visible ? [p.mesh] : [])))];
   }
 
   setTranslucency(level: number, tint: THREE.Color): void {
@@ -160,15 +196,19 @@ export class BookView {
       const open = g.angle > spreadGap(book, node.spec) + 0.004;
       const st = state.spread[j]!, tabOut = !open && st.pull > 0 && node.strap !== null;
       node.root.visible = open || tabOut;
-      if (node.open !== open) {
+      const face = state.faces?.variant, variant = face !== undefined && node.variants.has(face) ? face : node.variants.keys().next().value;
+      if (node.open !== open || node.variant !== variant) {
         node.open = open;
-        for (const p of node.parts) p.mesh.visible = open || p.pull;
+        node.variant = variant;
+        for (const p of node.parts) p.mesh.visible = (open || p.pull) && (p.variant === undefined || p.variant === variant);
         for (const o of [node.strap?.mesh, node.petals?.mesh, ...node.bulbs.flatMap((b) => [b.mesh, b.arm])]) if (o) o.visible = open;
       }
       if (!node.root.visible) return null;
+      for (const p of node.parts) if (p.variant !== undefined && p.mesh.visible) (p.mesh.material as THREE.MeshStandardMaterial).color.copy(LIT).lerp(DARK, state.faces?.shade ?? 0);
+      for (const p of node.parts) if (p.card) this.turnCard(p.mesh, p.card, state.faces?.cards?.[p.card.slot] ?? p.card.own);
       const inner = innerNormals(g);
       [inner.a, inner.b].forEach((v, i) => node.clip[i]!.setFromNormalAndCoplanarPoint(dir.set(...v), at.set(...g.o)).applyMatrix4(this.root.matrixWorld));
-      const solved = solveSpread(node.spec, g, st);
+      const solved = solveSpread(this.shown(j), g, st);
       for (const p of node.parts) if (p.mesh.visible) applyFrame(p.mesh, solved.frames.get(p.frame)!);
       if (!open) return null;
       if (node.strap && solved.pull) this.updateStrap(node.strap, solved, g.k);
@@ -194,6 +234,13 @@ export class BookView {
       return solved;
     });
     for (let i = lamp; i < LAMP_POOL; i++) this.lamps[i]!.intensity = 0;
+  }
+
+  /** 札の絵を替える。どの札も同じ大きさに刷ってあるので、替えるのは絵だけ（紙の形・貼る位置はそのまま） */
+  private turnCard(mesh: THREE.Mesh, card: NonNullable<PartNode['card']>, id: string): void {
+    if (card.now === id) return;
+    card.now = id;
+    (mesh.material as THREE.MeshStandardMaterial).map = this.textures.get(id) ?? null;
   }
 
   /** ひもは伸びない: 紙の長さ q+r のうちスリットより上に出ている分だけを、折れ目をはさんだ2枚で描く */
@@ -228,6 +275,7 @@ export class BookView {
   }
 
   dispose(): void {
+    this.fx?.dispose();
     this.root.traverse((o) => {
       const m = o as THREE.Mesh;
       m.geometry?.dispose();
@@ -265,25 +313,81 @@ export async function texturesFromCanvases(canvases: Map<string, HTMLCanvasEleme
   return out;
 }
 export interface TextureLoadOptions {
-  /** 最初に揃うまで待つテクスチャ ID。指定すると、それ以外は裏で段階的に読み込む */
-  eager?: Iterable<string>;
+  renderer: THREE.WebGLRenderer;
+  /** 最初に揃うまで待つテクスチャ ID。それ以外は裏で読み込む */
+  eager: Iterable<string>;
+  /** 裏の読み込みは、これが済んでから始める（最初の表示に要るものと回線を取り合わないように） */
+  after: Promise<unknown>;
   /** 裏で読み込む順番（見開きごとの配列）。手前の見開きを優先する */
-  batches?: readonly (readonly string[])[];
-  /** 裏読みしたテクスチャが届いたときの通知 */
-  onUpdate?: () => void;
+  batches: readonly (readonly string[])[];
+  /** 裏で1枚展開し終えた。steps を順に行うと絵が入る。GPU への転送が重なると画面が止まるので、いつ行うかは受け取った側が決める */
+  onImage: (steps: (() => void)[]) => void;
+  /** batches[i] の絵をすべて onImage に渡し終えた。i が batches.length なら、残りも含めて全部 */
+  onBatch: (i: number) => void;
 }
 
-const decodeImg = async (url: string): Promise<HTMLImageElement> => {
-  const im = new Image();
-  im.crossOrigin = 'anonymous';
-  im.src = url;
-  await im.decode();
-  return im;
-};
+/** 絵の展開で上下を反転できるか（できない古いブラウザでは絵が逆さになるので、実物で確かめる） */
+let flips: Promise<boolean> | null = null;
+const canFlip = (): Promise<boolean> => (flips ??= (async () => {
+  try {
+    const c = document.createElement('canvas');
+    c.width = 1; c.height = 2;
+    const g = c.getContext('2d', { willReadFrequently: true })!;
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, 1, 1);
+    const blob = await new Promise<Blob | null>((r) => c.toBlob(r));
+    const bm = await createImageBitmap(blob!, BITMAP);
+    g.clearRect(0, 0, 1, 2);
+    g.drawImage(bm, 0, 0);
+    return g.getImageData(0, 1, 1, 1).data[3] === 255 && g.getImageData(0, 0, 1, 1).data[3] === 0;
+  } catch {
+    return false;
+  }
+})());
+const BITMAP: ImageBitmapOptions = { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' };
+
+/** 絵をテクスチャに入れる手順の1つ。並べた順に、間をあけて行ってよい */
+type Step = (r: THREE.WebGLRenderer) => void;
+/** 一度に送る画素数。これより大きい絵は帯に切って送る */
+const STRIP = 1.2e6;
+
+/** 絵を読んで展開し、テクスチャに入れる手順を返す。GPU がそのまま受け取れる形にして別スレッドで展開すると、転送が10倍以上速い */
+async function decode(url: string, t: THREE.Texture): Promise<Step[]> {
+  if (!(await canFlip())) {
+    const im = new Image();
+    im.crossOrigin = 'anonymous';
+    im.src = url;
+    await im.decode();
+    return [(r) => { t.image = im; t.needsUpdate = true; r.initTexture(t); }];
+  }
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  const bm = await createImageBitmap(await r.blob(), BITMAP);
+  const { width, height } = bm, n = Math.ceil((width * height) / STRIP);
+  // 送ったら手元の絵は捨てる（全部で数百MBになる）
+  if (n === 1) return [(gl) => { t.flipY = false; t.image = bm; t.needsUpdate = true; gl.initTexture(t); bm.close(); }];
+
+  const h = Math.ceil(height / n);
+  const strips = await Promise.all(Array.from({ length: n }, (_, i) => createImageBitmap(bm, 0, i * h, width, Math.min(h, height - i * h), { ...BITMAP, imageOrientation: 'from-image' })));
+  bm.close();
+  // 送り終えるまでは別のテクスチャに置き、そろってから source ごと渡す（途中の黒い絵を見せない）
+  const whole = prep(new THREE.Texture(), t.anisotropy);
+  whole.flipY = false;
+  return [
+    (gl) => { whole.image = { width, height }; whole.source.dataReady = false; whole.needsUpdate = true; gl.initTexture(whole); },
+    ...strips.map((strip, i): Step => (gl) => {
+      const part = new THREE.Texture(strip);
+      whole.generateMipmaps = i === n - 1;
+      gl.copyTextureToTexture(part, whole, null, new THREE.Vector2(0, i * h));
+      strip.close();
+    }),
+    (gl) => { t.flipY = false; t.source = whole.source; (t as { version: number }).version++; gl.initTexture(t); whole.dispose(); },
+  ];
+}
 
 export async function texturesFromScene(scene: PopUpScene, baseUrl: string, aniso = 8, opt?: TextureLoadOptions): Promise<Map<string, THREE.Texture>> {
   const resolveUrl = (src: string): string => (src.startsWith('data:') ? src : baseUrl + src);
-  if (!opt?.eager) {
+  if (!opt) {
     const tl = new THREE.TextureLoader(), same = new Map<string, Promise<THREE.Texture>>();
     const load = (src: string): Promise<THREE.Texture> => {
       const p = same.get(src) ?? tl.loadAsync(resolveUrl(src)).then((t) => prep(t, aniso));
@@ -294,45 +398,29 @@ export async function texturesFromScene(scene: PopUpScene, baseUrl: string, anis
     return new Map(entries);
   }
 
-  const eagerIds = new Set(opt.eager);
-  const bySrc = new Map<string, THREE.Texture>();
-  const map = new Map<string, THREE.Texture>();
-  const eagerSrc = new Set<string>();
-  for (const [id, spec] of Object.entries(scene.textures)) {
-    let t = bySrc.get(spec.src);
-    if (!t) {
-      // image を未設定のまま作ると、届くまでは Three.js が 1x1 白ダミーを使い、届いた実サイズで初めて GPU 領域を確保する
-      t = prep(new THREE.Texture(), aniso);
-      bySrc.set(spec.src, t);
-    }
+  const bySrc = new Map<string, THREE.Texture>(), map = new Map<string, THREE.Texture>();
+  for (const [id, { src }] of Object.entries(scene.textures)) {
+    // 絵が届くまでは空のまま。Three.js は 1x1 の白で描き、届いた大きさで初めて GPU の領域を取る
+    const t = bySrc.get(src) ?? prep(new THREE.Texture(), aniso);
+    bySrc.set(src, t);
     map.set(id, t);
-    if (eagerIds.has(id)) eagerSrc.add(spec.src);
   }
-  const done = new Set<string>();
-  const fill = async (src: string): Promise<void> => {
-    if (done.has(src)) return;
-    done.add(src);
-    const t = bySrc.get(src);
-    if (!t) return;
-    const im = await decodeImg(resolveUrl(src));
-    t.image = im;
-    t.needsUpdate = true;
-  };
-  await Promise.all([...eagerSrc].map((src) => fill(src)));
+  const asked = new Set<string>();
+  const fresh = (ids: Iterable<string>): string[] => [...new Set([...ids].map((id) => scene.textures[id]!.src))].filter((s) => !asked.has(s) && asked.add(s));
+  await Promise.all(fresh(opt.eager).map(async (src) => (await decode(resolveUrl(src), bySrc.get(src)!)).forEach((step) => step(opt.renderer))));
 
-  // 残りは見開き順のバッチで裏読み込みし、1見開き揃うごとに画面を更新する
-  const batches = opt.batches ?? [];
   void (async () => {
-    try {
-      for (const ids of batches) {
-        const srcs = [...new Set(ids.map((id) => scene.textures[id]?.src).filter((s): s is string => !!s && !done.has(s)))];
-        if (!srcs.length) continue;
-        await Promise.all(srcs.map((s) => fill(s).then(() => opt.onUpdate?.())));
-      }
-      const rest = [...bySrc.keys()].filter((s) => !done.has(s));
-      if (rest.length) await Promise.all(rest.map((s) => fill(s).then(() => opt.onUpdate?.())));
-    } catch (e) {
-      console.error('テクスチャの裏読み込みに失敗しました:', e);
+    await opt.after;
+    const all = [...opt.batches, Object.keys(scene.textures)];
+    for (const [i, ids] of all.entries()) {
+      await Promise.all(fresh(ids).map(async (src) => {
+        try {
+          opt.onImage((await decode(resolveUrl(src), bySrc.get(src)!)).map((step) => () => step(opt.renderer)));
+        } catch (e) {
+          console.error('絵を読み込めませんでした:', e);
+        }
+      }));
+      opt.onBatch(i);
     }
   })();
   return map;

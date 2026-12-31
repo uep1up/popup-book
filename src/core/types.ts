@@ -30,6 +30,8 @@ export interface BookSpec {
   /** 本文の台紙1枚のくさび角 [deg] */
   leafDeg: number;
   coverColor: string;
+  /** 本を閉じているときの照明。省略時は、開こうとしている見開きの光のまま */
+  light?: LightName;
   coverFront?: string;
   coverBack?: string;
 }
@@ -56,6 +58,8 @@ export interface SpreadSpec {
   light?: LightName;
   /** 引き切ったときの照明（プルタブで切り替わる） */
   lightPulled?: LightName;
+  /** 札（slot のある紙）に刷れる絵。どれも札と同じ大きさ */
+  deck?: string[];
 }
 export type LightName = 'morning' | 'sunset' | 'night';
 
@@ -68,6 +72,8 @@ interface MechanismBase {
   id: string;
   on: FoldRef;
   parts: PartSpec[];
+  /** 差し替えの名前。同じ見開きに variant のある機構がいくつもあるとき、表に出すのは1つだけ（省略時は最初の1つ） */
+  variant?: string;
 }
 export interface ParallelSpec extends MechanismBase {
   type: 'parallel';
@@ -135,6 +141,8 @@ export interface PartSpec {
   /** 光の透けやすさ 0–1（既定 1 = 画用紙） */
   translucency?: number;
   role?: 'art' | 'tab' | 'support' | 'pull';
+  /** 札の番号。front を、見開きの deck の絵と差し替えられる */
+  slot?: number;
 }
 
 export interface BulbSpec {

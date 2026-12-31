@@ -1,12 +1,12 @@
 /** モードB: 1枚の絵から飛び出す絵本を作る画面。 */
 import { zipSync } from 'fflate';
-import { DEG, type LightName } from '../../core/index.ts';
 import { type Cutout, type MadeScene, assemble } from '../../maker/assemble.ts';
 import { exportScene } from '../../scenes/export.ts';
 import { BookView, texturesFromCanvases } from '../../view/bookView.ts';
+import { BookBar } from '../bookBar.ts';
 import { inspect } from '../inspector.ts';
 import { Storybook } from '../storybook.ts';
-import { breathe, download, h, nextFrame, segmented, slider } from '../ui.ts';
+import { breathe, choice, download, h, nextFrame, ring, slider } from '../ui.ts';
 import type { Viewport } from '../viewport.ts';
 import { type DepthInfo, type Photo, PhotoLab, SAMPLE_LIST, loadSample, readPhoto } from './sources.ts';
 
@@ -17,7 +17,7 @@ const DEFAULT_TITLE = 'わたしの とびだすえほん';
 
 export class Maker {
   readonly root: HTMLElement;
-  readonly bar: { root: HTMLElement; update(): void };
+  readonly bar: BookBar;
   player: Storybook | null = null;
   /** 直近に組み立てたもの（書き出し・検証用） */
   built: MadeScene | null = null;
@@ -29,50 +29,38 @@ export class Maker {
   private spread = 0.85;
   private job = 0;
 
-  private readonly status = h('p', { class: 'status', role: 'status' });
+  private readonly status = h('p', { class: 'status making', role: 'status' });
   private readonly meter = h('i', {});
   private readonly progress = h('div', { class: 'progress', hidden: true }, this.meter);
   private readonly strip = h('div', { class: 'layers' });
-  private readonly facts = h('p', { class: 'note' });
+  /** 検算の結果。ふだんは「しくみ」で見られるので、合わないときだけ出す */
+  private readonly facts = h('p', { class: 'note', hidden: true });
   private readonly samples: HTMLButtonElement[];
   private readonly countPick;
   private readonly depthSlider;
   private readonly title = h('input', { type: 'text', maxLength: 18, placeholder: DEFAULT_TITLE, 'aria-label': '題名' });
   private readonly photoOnly: HTMLElement;
-  private readonly save = h('button', { type: 'button', class: 'primary', disabled: true, onClick: () => void this.exportZip() }, 'Blender用に書き出す（zip）');
+  private readonly save = h('button', { type: 'button', class: 'block export', title: 'scene.json と絵の入った zip', disabled: true, onClick: () => void this.exportZip() }, 'Blender用に書き出す');
 
   constructor(private readonly vp: Viewport, private readonly changed: () => void) {
     const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/avif', hidden: true });
     file.addEventListener('change', () => { const f = file.files?.[0]; file.value = ''; if (f) void this.usePhoto(f); });
-    const drop = h('button', { type: 'button', class: 'drop', onClick: () => file.click() }, h('b', {}, '写真やイラストをここへ'), h('small', {}, 'PNG / JPG をドロップ、またはクリック'));
-    this.samples = SAMPLE_LIST.map(([id, t]) => h('button', { type: 'button', 'aria-pressed': 'false', onClick: () => void this.useSample(id) }, h('img', { src: `./samples/${id}/thumb.jpg`, alt: '', loading: 'lazy' }), t));
-    this.countPick = segmented<'4' | '5'>('紙の枚数', [['4', '4層'], ['5', '5層']], (v) => { this.count = Number(v); this.countPick.set(v); if (this.photo) void this.recut(); });
+    const choose = h('button', { type: 'button', class: 'block choose', onClick: () => file.click() }, '写真をえらぶ');
+    this.samples = SAMPLE_LIST.map(([id, t]) => h('button', { type: 'button', title: t, 'aria-label': t, 'aria-pressed': 'false', onClick: () => void this.useSample(id) }, h('img', { src: `./samples/${id}/thumb.jpg`, alt: '' }), ring()));
+    this.countPick = choice<'4' | '5'>('紙の枚数', [['4', '4'], ['5', '5']], (v) => { this.count = Number(v); this.countPick.set(v); if (this.photo) void this.recut(); }, true);
     this.countPick.set('5');
     this.depthSlider = slider('奥行き', { value: this.spread, onInput: (v) => { this.spread = v; this.depthSlider.set(v, `${Math.round(v * 100)}%`); }, onDone: () => void this.rebuild() });
     this.depthSlider.set(this.spread, '85%');
     this.title.addEventListener('change', () => void this.rebuild());
-    this.photoOnly = h('div', { class: 'row', hidden: true }, h('span', {}, '紙の枚数'), this.countPick.root);
-    this.root = h('aside', { class: 'maker sheet' },
-      h('h2', {}, '1枚の絵から つくる'), drop, file,
-      h('div', { class: 'samples', role: 'group', 'aria-label': 'サンプルの絵' }, ...this.samples),
-      this.progress, this.status, this.strip,
+    this.photoOnly = h('div', { hidden: true }, this.countPick.root);
+    this.root = h('section', { class: 'maker', 'aria-label': '写真からつくる' },
+      this.progress, this.facts,
+      h('div', { class: 'source' }, choose, h('small', {}, 'ここに落としてもつくれます'), file),
+      h('div', { class: 'samples', role: 'group', 'aria-label': '見本の絵' }, ...this.samples),
+      this.strip,
       h('label', { class: 'field' }, h('span', {}, '題名'), this.title),
-      this.photoOnly, this.depthSlider.root, this.facts, this.save);
-
-    const open = slider('開き具合', { onInput: (v) => this.player?.setOpen(v) });
-    const light = segmented<LightName>('光', [['morning', '朝'], ['sunset', '夕'], ['night', '夜']], (v) => this.player?.setLight(v));
-    const toggle = h('button', { type: 'button', class: 'plain', onClick: () => this.player?.toggleOpen() });
-    this.bar = {
-      root: h('section', { class: 'bar slim sheet' }, h('div', { class: 'row' }, open.root, light.root, toggle)),
-      update: () => {
-        const p = this.player;
-        if (!p) return;
-        open.set(p.nav.x, `${(p.theta / DEG).toFixed(0)}°`);
-        light.set(p.light === 'auto' ? (p.spreads[0]!.light ?? 'morning') : p.light);
-        const t = p.nav.x > 0.5 ? '本を閉じる' : '本を開く';
-        if (toggle.textContent !== t) toggle.textContent = t;
-      },
-    };
+      this.photoOnly, this.depthSlider.root);
+    this.bar = new BookBar(() => this.player, ['なかみ'], false, [], this.status, this.save);
 
     const here = (): boolean => this.root.isConnected && !this.root.hidden;
     let over = 0;
@@ -92,6 +80,11 @@ export class Maker {
 
   async start(): Promise<void> {
     await this.useSample(SAMPLE_LIST[0][0]);
+    this.warm();
+  }
+
+  warm(): void {
+    void this.lab.warm();
   }
 
   private say(text: string, bad = false): void {
@@ -132,7 +125,7 @@ export class Maker {
       this.title.value = title;
       this.title.placeholder = cut.title;
       await this.build(cut, alive, true);
-      if (alive()) this.say(`${cut.layers.length}枚の透過レイヤーから組み立てました`);
+      if (alive()) this.say('');
     });
   }
 
@@ -161,12 +154,12 @@ export class Maker {
       this.bump(0.4);
       const cut = await this.lab.cut(this.photo!, this.count, DEFAULT_TITLE);
       if (alive()) await this.build(cut, alive, false);
-      if (alive()) this.say(`${cut.layers.length}枚の紙に分けました`);
+      if (alive()) this.say('');
     });
   }
   private rebuild(): Promise<void> {
     const cut = this.cut;
-    return cut ? this.run(async (alive) => { this.say('組み立て直しています'); await this.build(cut, alive, false); if (alive()) this.say('組み立て直しました'); }) : Promise.resolve();
+    return cut ? this.run(async (alive) => { await this.build(cut, alive, false); if (alive()) this.say(''); }) : Promise.resolve();
   }
 
   private async build(source: Cutout, alive: () => boolean, fresh: boolean): Promise<void> {
@@ -195,7 +188,7 @@ export class Maker {
     if (!r || !alive()) return;
     const tabs = s.mechanisms.flatMap((m) => m.parts).filter((p) => p.role === 'tab').length;
     this.facts.textContent = `V折り ${made.plan.layers.length}枚・支え ${s.mechanisms.filter((m) => m.type === 'strut').length}本・糊しろ ${tabs}枚。閉じたとき本の縁まで ${r.margin.toFixed(1)}mm、紙どうしの貫通 ${r.hits}か所（${r.poses}姿勢で検算）`;
-    this.facts.classList.toggle('ng', !r.ok);
+    this.facts.hidden = r.ok;
   }
 
   private showLayers(cut: Cutout): void {

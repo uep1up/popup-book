@@ -26,6 +26,20 @@ export interface Grade {
   warmth: number;
 }
 
+/** 演出が画面全体にかける効果。位置は画面の左下を 0、右上を 1 とする */
+export interface ScreenFx {
+  /** 空気のゆがみ: x, y, 半径（画面の高さ=1）, 強さ */
+  shocks: [number, number, number, number][];
+  /** 中心 x, y へ流れるぼけと、その強さ */
+  zoom: [number, number, number];
+  /** 色ずれ */
+  split: number;
+  flash: THREE.Color;
+  /** 光のにじみの上乗せ */
+  halo: number;
+}
+const SHOCKS = 4;
+
 const QUAD_VS = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
 
 /** 低食い違い量列 */
@@ -49,6 +63,8 @@ export class Pipeline {
   private readonly downMat: THREE.ShaderMaterial;
   private readonly upMat: THREE.ShaderMaterial;
   private readonly outMat: THREE.ShaderMaterial;
+  /** 演出つきの仕上げ。使う本のときだけ作られる */
+  private readonly fxMat: THREE.ShaderMaterial;
   samples = 0;
   width = 0;
   height = 0;
@@ -65,13 +81,37 @@ export class Pipeline {
     this.upMat = mat(`varying vec2 vUv; uniform sampler2D t; uniform vec2 px;
       void main(){ vec3 c = texture2D(t,vUv).rgb*0.25; for(int i=0;i<8;i++){ float a=float(i)*0.7853982; c += texture2D(t, vUv + vec2(cos(a),sin(a))*px*1.4).rgb*0.09375; } gl_FragColor = vec4(c,1.0); }`,
       { t: { value: null }, px: { value: new THREE.Vector2() } }, { blending: THREE.AdditiveBlending, transparent: true });
-    this.outMat = mat(`varying vec2 vUv; uniform sampler2D t, bloomTex; uniform float bloom, sat, con, vig, warm, seed; uniform vec2 res;
+    const finish = (fx: boolean): THREE.ShaderMaterial => mat(`${fx ? '#define FX\n' : ''}varying vec2 vUv; uniform sampler2D t, bloomTex; uniform float bloom, sat, con, vig, warm, seed; uniform vec2 res;
       #include <common>
       #include <tonemapping_pars_fragment>
       float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)) + seed)*43758.5453); }
+      #ifdef FX
+        uniform vec4 shock[${SHOCKS}]; uniform vec3 zoom, flash; uniform float split, halo;
+      #endif
       void main(){
-        vec3 c = texture2D(t,vUv).rgb;
-        c = mix( c, texture2D(bloomTex,vUv).rgb / 6.0, bloom ); // 上り合成で6段ぶん足されている
+        vec2 uv = vUv;
+        #ifdef FX
+          float asp = res.x / res.y;
+          for ( int i = 0; i < ${SHOCKS}; i++ ) if ( shock[i].w > 0.0 ) {
+            vec2 d = ( vUv - shock[i].xy ) * vec2( asp, 1.0 ); float l = length( d ), k = ( l - shock[i].z ) / ( 0.035 + 0.16 * shock[i].z );
+            uv -= d / max( l, 1e-4 ) / vec2( asp, 1.0 ) * shock[i].w * exp( -k * k ) * ( 0.65 - 0.5 * k );
+          }
+          vec3 c = vec3( 0.0 );
+          if ( zoom.z > 0.002 || split > 0.0002 ) {
+            // 中心へ向かって何枚か重ねる。手前と奥で色の重みを変えると、にじみが虹色になる
+            vec3 w = vec3( 0.0 ); float j = h( gl_FragCoord.xy );
+            for ( int i = 0; i < 10; i++ ) {
+              float s = ( float( i ) + j ) / 10.0; vec3 k = clamp( vec3( 1.6 - 3.0 * s, 1.0 - abs( s - 0.5 ) * 2.4, 3.0 * s - 1.4 ), 0.04, 1.0 );
+              c += k * min( texture2D( t, uv - ( uv - zoom.xy ) * ( zoom.z * s + split * ( s - 0.5 ) * 4.0 ) ).rgb, vec3( 14.0 ) ); w += k;
+            }
+            c /= w;
+          } else c = texture2D( t, uv ).rgb;
+          vec3 glow = texture2D( bloomTex, uv ).rgb / 6.0;
+          c = mix( c, glow, bloom ) + max( glow - 0.12, 0.0 ) * halo + flash;
+        #else
+        vec3 c = texture2D(t,uv).rgb;
+        c = mix( c, texture2D(bloomTex,uv).rgb / 6.0, bloom ); // 上り合成で6段ぶん足されている
+        #endif
         c *= vec3( 1.0 + warm, 1.0, 1.0 - warm );
         vec2 q = vUv - 0.5; q.x *= res.x/res.y;
         c *= 1.0 - vig * smoothstep( 0.25, 1.15, length(q) );
@@ -87,7 +127,10 @@ export class Pipeline {
       }`, {
       t: { value: null }, bloomTex: { value: null }, bloom: { value: 0 }, sat: { value: 1 }, con: { value: 1 }, vig: { value: 0 }, warm: { value: 0 },
       seed: { value: 0 }, res: { value: new THREE.Vector2(1, 1) }, toneMappingExposure: { value: 1 },
+      ...(fx ? { shock: { value: Array.from({ length: SHOCKS }, () => new THREE.Vector4()) }, zoom: { value: new THREE.Vector3() }, flash: { value: new THREE.Color(0, 0, 0) }, split: { value: 0 }, halo: { value: 0 } } : {}),
     });
+    this.outMat = finish(false);
+    this.fxMat = finish(true);
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mixMat);
     this.quad.frustumCulled = false;
     this.quadScene.add(this.quad);
@@ -129,6 +172,20 @@ export class Pipeline {
     this.samples = Math.min(this.samples, n);
   }
 
+  /** 材質のシェーダーを、描く前に裏でまとめて作り始める。描き先が違うと別のシェーダーになるので、本番と同じ描き先で行う */
+  compile(scene: THREE.Scene, camera: THREE.Camera): void {
+    this.renderer.setRenderTarget(this.hdr);
+    this.renderer.compile(scene, camera);
+    this.renderer.setRenderTarget(null);
+  }
+
+  /** 下ごしらえの1枚。描くだけで、仕上がりの絵には足さない */
+  rehearse(scene: THREE.Scene, camera: THREE.Camera): void {
+    camera.updateMatrixWorld();
+    this.renderer.setRenderTarget(this.hdr);
+    this.renderer.render(scene, camera);
+  }
+
   /** 1サンプル描いて足し込む。index は 0 から始まる列（毎回ずらす量を決める） */
   addSample(scene: THREE.Scene, camera: THREE.PerspectiveCamera, lens: Lens, index: number, jitter: boolean): void {
     const pos = camera.position.clone();
@@ -165,7 +222,7 @@ export class Pipeline {
     this.samples++;
   }
 
-  present(g: Grade, frame = 0): void {
+  present(g: Grade, frame = 0, fx: ScreenFx | null = null): void {
     const src = this.acc[0].texture;
     let prev = src;
     let pw = this.width, ph = this.height;
@@ -183,7 +240,14 @@ export class Pipeline {
       this.upMat.uniforms.px!.value.set(1 / s.width, 1 / s.height);
       this.pass(this.upMat, this.mips[i - 1]!, false);
     }
-    const u = this.outMat.uniforms;
+    const m = fx ? this.fxMat : this.outMat, u = m.uniforms;
+    if (fx) {
+      (u.shock!.value as THREE.Vector4[]).forEach((v, i) => v.set(...(fx.shocks[i] ?? [0, 0, 0, 0])));
+      u.zoom!.value.set(...fx.zoom);
+      u.flash!.value.copy(fx.flash);
+      u.split!.value = fx.split;
+      u.halo!.value = fx.halo;
+    }
     u.t!.value = src;
     u.bloomTex!.value = this.mips[0]!.texture;
     u.bloom!.value = g.bloom;
@@ -194,6 +258,6 @@ export class Pipeline {
     u.warm!.value = g.warmth;
     u.seed!.value = frame % 997;
     u.res!.value.set(this.width, this.height);
-    this.pass(this.outMat, null);
+    this.pass(m, null);
   }
 }

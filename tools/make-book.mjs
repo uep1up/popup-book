@@ -23,10 +23,10 @@ try {
   const b64 = sample ? null : readFileSync(source).toString('base64');
   await page.evaluate(({ sample, source, b64, title, layers, spread, ai }) => window.popup.maker.make(sample ? source : new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))]), { title, layers, spread, ai }), { sample, source, b64, title: o.title ?? '', layers: Number(o.layers), spread: Number(o.spread), ai: !o['no-ai'] });
   await page.waitForFunction(() => /検算/.test(document.querySelector('.maker .note').textContent), { timeout: 60_000, polling: 100 });
-  const [status, note, bad] = await page.evaluate(() => { const s = document.querySelector('.maker .status'); return [s.textContent, document.querySelector('.maker .note').textContent, s.classList.contains('ng')]; });
+  const [status, note, bad] = await page.evaluate(() => { const s = document.querySelector('.making'); return [s.textContent, document.querySelector('.maker .note').textContent, s.classList.contains('ng')]; });
   if (bad) throw new Error(status);
   console.log(`${status}\n${note}`);
-  await page.evaluate(() => document.querySelector('.maker .primary').click());
+  await page.evaluate(() => document.querySelector('.export').click());
   let zip;
   for (let i = 0; i < 300 && !zip; i++) { await sleep(100); zip = readdirSync(dl).find((f) => f.endsWith('.zip')); }
   if (!zip) throw new Error('書き出しが終わりませんでした');

@@ -297,6 +297,15 @@ def _pair(v):
     return (v[0], v[1]) if isinstance(v, (list, tuple)) else (v, v)
 
 
+def pick_variant(spread, name=None):
+    """差し替え（variant）のうち name の機構だけを残した見開き。省略時は最初の1つ。差し替えが無ければそのまま返す"""
+    names = [m['variant'] for m in spread['mechanisms'] if 'variant' in m]
+    if not names:
+        return spread
+    pick = name if name in names else names[0]
+    return dict(spread, mechanisms=[m for m in spread['mechanisms'] if m.get('variant', pick) == pick])
+
+
 def solve_spread(spread, gutter, pull=0.0, train=0.0):
     folds = {'gutter': gutter}
     frames = {

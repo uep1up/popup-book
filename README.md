@@ -1,6 +1,6 @@
 # popup-book — 本物の折り紙機構で動く、3Dの飛び出す絵本
 
-**[ブラウザで遊ぶ（Live Demo）](https://popup-book.uep1up.xyz)** — インストール不要で、3ページの仕掛け絵本と「写真からつくる」ジェネレーターをそのまま触れます。
+**[ブラウザで遊ぶ（Live Demo）](https://popup-book.uep1up.xyz)** — インストール不要で、3ページの飛び出す絵本と「写真からつくる」ジェネレーターをそのまま触れます。
 
 紙を拡大縮小して「飛び出したように見せる」ごまかしは使っていません。どの紙も長さの変わらない剛体で、本の開き角とタブの引き具合だけから、すべての姿勢を数式で求めています。だから閉じれば本当に平らになります。
 
@@ -22,21 +22,21 @@ npm run dev        # → http://localhost:5178
 | やりたいこと | 操作 |
 |---|---|
 | ひらく・めくる・閉じる | ページをつまんで左右へドラッグ、`←` `→`、`Space` |
-| 見開き2のタブを引く | 右下の「引っぱる →」をドラッグ、`T` |
-| 光を変える | 下のパネル、`L`（おまかせ → 朝 → 夕 → 夜） |
+| 見開き2のタブを引く | 本か下の帯の「引っぱる →」をドラッグ、`T` |
+| 光を変える | 下の帯で丸をつける、`L`（おまかせ → 朝 → 夕 → 夜） |
 | 回り込む・寄る | 机をドラッグ、ホイール（ダブルクリックで元に戻す） |
-| しくみを見る | `K`（折り線・糊しろ・θ などを重ねて表示） |
+| しくみを見る | 「しくみ」、`K`（折り線・糊しろ・θ などを重ねて表示） |
 | 撮影モード | `M`（24秒のつなぎ目なしループ。MP4 / WebM / 連番PNG で保存） |
-| 操作パネルを隠す | `H`（`Esc` で戻る） |
+| 下の帯を隠す | `H`（`Esc` で戻る） |
 
 ## 1枚の絵からつくる
 
-「写真からつくる」タブに PNG / JPG をドロップすると、奥行きで4〜5枚の紙に切り分け、白フチ・糊しろ・支えを付けて本にします。閉じたときのはみ出しと紙どうしの貫通は、組み立てるたびに60姿勢で検算して画面に出します。
+「写真からつくる」で PNG / JPG を選ぶかドロップすると、奥行きで4〜5枚の紙に切り分け、白フチ・糊しろ・支えを付けて本にします。閉じたときのはみ出しと紙どうしの貫通は、組み立てるたびに60姿勢で検算し、合わなければ知らせます（結果は「しくみ」で見られます）。
 
 ![くじらのサンプル](docs/images/maker.jpg)
 
 - 奥行きの推定（Depth Anything V2 Small）はブラウザの中で動きます。**写真はどこにも送りません**
-- 初回だけ、モデル約50MBを huggingface.co から取得します。取得できないときは、色と位置から奥行きを推定する方法に自動で切り替わります
+- 「写真からつくる」を開くと、初回だけモデル約50MBを裏で huggingface.co から先読みします。取得できないときは、色と位置から奥行きを推定する方法に自動で切り替わります
 - 背景が透明な PNG は、輪郭をそのまま使います
 
 「Blender用に書き出す」で `scene.json` と絵が入った zip を保存します。画面を開かずに作ることもできます。
@@ -92,16 +92,17 @@ npm run compare -- castle --loop               # 動画で比べる（先に Ble
 |---|---|
 | `npm test` | 運動学・切り抜き・自動生成・スキーマ・描画・構図の単体テスト（TypeScript と Python） |
 | `npm run build` | `dist/` に静的サイトを作る |
-| `npm run movie` | 撮影モードの24秒を `out/web/storybook.mp4` に書き出す（`npm run movie -- 出力先 --fps 60 --size 1080x1350 --format webm` など） |
-| `npm run scene` | コードで描いた絵本を `public/scenes/storybook/` に書き出し直す |
+| `npm run movie` | 撮影モードのループを `out/web/<本の名前>.mp4` に書き出す（`npm run movie -- 出力先 --fps 60 --size 1080x1350 --format webm` など） |
+| `npm run scene` | コードで描いた本を `public/scenes/<本の名前>/` に書き出し直す |
 | `npm run samples` | 内蔵サンプル3種を `public/samples/` に書き出し直す |
+| `npm run font` | 画面の書体から使う字だけを抜き出し直す（文言に新しい漢字を足したとき） |
 
 ## 構成
 
 ```text
 schema/popup-scene.schema.json   共通シーンの仕様（JSON Schema）
 src/core/       折り紙運動学（平行折り・段・V折り・プルタブ・支え）と検算。DOM に依存しない
-src/scenes/     絵本の3見開き（spring / street / castle）と表紙
+src/scenes/     絵本の見開き（spring / street / castle など）と表紙
 src/maker/      1枚の絵 → 層 → 紙の寸法 → scene.json
 src/view/       Three.js の描画（紙・透過光・影・被写界深度）
 src/app/        画面と操作、撮影モード
@@ -120,4 +121,5 @@ docs/kinematics.md   数式と、それを確かめるテストの対応表
 
 - コード・オリジナル作画（絵本とサンプルの絵）: [MIT License](LICENSE)
 - 机の木目と部屋の環境光: [Poly Haven](https://polyhaven.com)（CC0）。作者は [CREDITS.md](public/assets/polyhaven/CREDITS.md)
+- 画面の書体: [Zen Antique Soft](https://github.com/googlefonts/zen-antique)（[OFL 1.1](src/app/fonts/OFL.txt)）
 - 奥行き推定: [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)（Apache-2.0）

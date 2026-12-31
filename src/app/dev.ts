@@ -8,7 +8,7 @@ import { BookView, texturesFromScene } from '../view/bookView.ts';
 import type { CameraPose } from '../view/camera.ts';
 import type { V3 } from '../core/vec.ts';
 import { type RecordOptions, recordMovie, renderFrame } from './movie/record.ts';
-import type { Script } from './movie/timeline.ts';
+import type { Script } from './movie/path.ts';
 import { Framing, orbitPose, spreadHeight } from './framing.ts';
 import type { Viewport } from './viewport.ts';
 

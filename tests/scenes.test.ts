@@ -6,11 +6,13 @@ import { readFileSync } from 'node:fs';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
 import {
-  type PopUpScene, type SpreadSpec, DEG, checkClosedFit, checkRules, closedStack, findCollisions, gutterFold, hingeError, openAt, pagePenetration, solveBook, solveSpread,
+  type PopUpScene, type SpreadSpec, DEG, checkClosedFit, checkRules, closedStack, everyVariant, findCollisions, gutterFold, hingeError, openAt, pagePenetration, solveBook, solveSpread, variantNames,
 } from '../src/core/index.ts';
 
 const read = <T = PopUpScene>(path: string): T => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8')) as T;
 const scene = read('../public/scenes/storybook/scene.json');
+const grimoire = read('../public/scenes/grimoire/scene.json');
+const gacha = read('../public/scenes/gacha/scene.json');
 const { book } = scene;
 /** モードBが書き出した本（内蔵サンプル「キツネの あかり」） */
 const made = read('./fixtures/maker.scene.json');
@@ -37,7 +39,7 @@ function sweep(s: SpreadSpec, list = angles, ps = pulls(s), trains = s.train ? [
 
 describe('scene.json の形式', () => {
   const validate = new Ajv2020({ allErrors: true }).compile(read<object>('../schema/popup-scene.schema.json'));
-  it.each([['モードCの絵本', scene], ['モードBの本', made]])('%s は schema/popup-scene.schema.json に合う', (_, s) => {
+  it.each([['まちの絵本', scene], ['魔導書', grimoire], ['星呼びの書', gacha], ['モードBの本', made]])('%s は schema/popup-scene.schema.json に合う', (_, s) => {
     validate(s);
     expect(validate.errors ?? []).toEqual([]);
   });
@@ -48,7 +50,8 @@ describe('scene.json の形式', () => {
   });
 });
 
-describe.each([...scene.spreads, ...made.spreads].map((s) => [s.title, s] as const))('%s', (_, s) => {
+// 差し替えのある見開きは、表に出うる組み合わせごとに調べる
+describe.each([...scene.spreads, ...grimoire.spreads, ...gacha.spreads, ...made.spreads].flatMap((s) => everyVariant(s).map((v) => [s.title + (variantNames(s).length ? `（${v.mechanisms.find((m) => m.variant)!.variant}）` : ''), v] as const)))('%s', (_, s) => {
   it('設計式（平坦に畳める・d+h ≤ pageWidth）を満たす', () => {
     expect(checkRules(s, book).filter((r) => !r.ok)).toEqual([]);
   });

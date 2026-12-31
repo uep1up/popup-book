@@ -123,6 +123,14 @@
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
+        "light": {
+          "enum": [
+            "morning",
+            "sunset",
+            "night"
+          ],
+          "description": "本を閉じているときの照明"
+        },
         "coverFront": {
           "type": "string"
         },
@@ -188,6 +196,13 @@
         "ground": {
           "type": "string",
           "description": "見開きの地面の絵（textures のキー）"
+        },
+        "deck": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "札（slot のある紙）に刷れる絵（textures のキー）。どれも札と同じ大きさ"
         },
         "mechanisms": {
           "type": "array",
@@ -258,6 +273,9 @@
         "id": {
           "type": "string"
         },
+        "variant": {
+          "$ref": "#/$defs/variant"
+        },
         "on": {
           "$ref": "#/$defs/foldRef"
         },
@@ -320,6 +338,9 @@
         "id": {
           "type": "string"
         },
+        "variant": {
+          "$ref": "#/$defs/variant"
+        },
         "on": {
           "$ref": "#/$defs/foldRef"
         },
@@ -374,6 +395,9 @@
         },
         "id": {
           "type": "string"
+        },
+        "variant": {
+          "$ref": "#/$defs/variant"
         },
         "on": {
           "$ref": "#/$defs/foldRef"
@@ -471,6 +495,9 @@
         "id": {
           "type": "string"
         },
+        "variant": {
+          "$ref": "#/$defs/variant"
+        },
         "on": {
           "$ref": "#/$defs/foldRef"
         },
@@ -528,6 +555,9 @@
         },
         "id": {
           "type": "string"
+        },
+        "variant": {
+          "$ref": "#/$defs/variant"
         },
         "on": {
           "$ref": "#/$defs/foldRef"
@@ -616,6 +646,11 @@
             "support",
             "pull"
           ]
+        },
+        "slot": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "札の番号。front を、見開きの deck の絵と差し替えられる"
         }
       },
       "required": [
@@ -749,6 +784,10 @@
         "size",
         "seed"
       ]
+    },
+    "variant": {
+      "type": "string",
+      "description": "差し替えの名前。同じ見開きに variant のある機構がいくつもあるとき、表に出すのは1つだけ（省略時は最初の1つ）"
     }
   }
 }
